@@ -1,0 +1,34 @@
+[gd_scene format=3]
+
+[ext_resource type="FusionReplicationConfig" path="res://parts/part_sync.tres" id="sync"]
+[ext_resource type="Script" path="res://parts/car_part.gd" id="1_part"]
+[ext_resource type="Script" path="res://interaction/interactable.gd" id="2_use"]
+
+[node name="CarPart" type="RigidBody3D"]
+collision_layer = 16
+collision_mask = 17
+mass = 25.0
+continuous_cd = true
+script = ExtResource("1_part")
+display_name = "деталь"
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+
+[node name="Use" type="Area3D" parent="."]
+script = ExtResource("2_use")
+target_path = NodePath("..")
+
+[node name="Shape" type="CollisionShape3D" parent="Use"]
+
+[node name="FusionSharedReplicator" type="FusionSharedReplicator" parent="."]
+owner_mode = 0
+replication_config = ExtResource("sync")
+root_replication_mode = 1
+root_interpolation_mode = 2
+root_teleport_threshold = 100000.0
+root_rotation_teleport_threshold = 100000.0
+root_forecast_gravity = false
+process_priority = -2147483647
+process_physics_priority = -2147483647

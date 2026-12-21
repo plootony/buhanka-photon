@@ -1,0 +1,861 @@
+class_name UazBody
+extends RigidBody3D
+## УАЗ-452: подвеска на лучах, шины с накоплением деформации, трансмиссия с раздаткой.
+##
+## Каждый физический тик:
+##  1. лучи под каждым колесом находят землю -> ход подвески -> вертикальная сила;
+##  2. внутри тика несколькими подшагами считаются двигатель, сцепление, мосты и шины;
+##  3. силы прикладываются к кузову в точках контакта.
+## Перенесено из прошлого проекта («УАЗ: полигон») почти дословно. Ход подвески: 0 = стоим на ровном, плюс = сжатие.
+##
+## Оси: здесь машина смотрит в -Z, а узел буханки в DRIVE2LIVE — в +Z. Переводит frame():
+## это трансформ машины в осях физики, в них же заданы _hub и ходовая (узел Chassis).
+
+const FL := 0
+const FR := 1
+const RL := 2
+const RR := 3
+const RAD_TO_RPM := 60.0 / TAU
+const G := 9.81
+## Положение осей физики внутри узла машины.
+const FRAME := Transform3D(Basis(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, -1)), Vector3(0, -0.0561, -0.1324))
+
+@export_group("Подвеска")
+@export var spring_front := 47000.0 ## Жёсткость рессоры, Н/м. По паспорту 48 кгс/см. Меньше — мягче и валче
+@export var spring_rear := 47000.0 ## Рессоры спереди и сзади одинаковые
+@export var damper_bump := 3000.0 ## Амортизатор на сжатие, Н·с/м
+@export var damper_rebound := 5000.0 ## Амортизатор на отбой, Н·с/м. Больше — меньше раскачки
+@export var leaf_friction := 500.0 ## Трение листов рессоры, Н: гасит мелкую дрожь
+## Ходы подвески (перед, зад) от положения пустой машины, м. Паспортные 108/110 и 128/105 мм
+## отсчитаны от гружёной, а под полным грузом она садится на 28 мм спереди и 71 мм сзади.
+@export var travel_bump := Vector2(0.136, 0.199)
+@export var travel_droop := Vector2(0.082, 0.034)
+@export var bump_stop := 5.0e6 ## Отбойник: сила растёт как квадрат сжатия, Н/м²
+@export var anti_roll_front := 0.0 ## Стабилизатор, Н/м. На УАЗ-452 его не было
+@export var spring_base := Vector2(0.40, 0.545) ## От середины моста до рессоры (перед, зад), м
+@export var roll_center := 0.40 ## Высота, на которой мост держит кузов вбок, м
+
+@export_group("Мосты и шины: вертикаль")
+@export var unsprung_mass := 95.0 ## Масса колеса с половиной моста, кг
+@export var tire_stiffness := 240000.0 ## Н/м
+@export var tire_damping := 1600.0 ## Н·с/м
+
+@export_group("Колёса и шины")
+@export var wheel_radius := 0.397
+@export var wheel_inertia := 3.2 ## кг·м²
+@export var tire_grip := 1.0 ## Общий множитель сцепления
+@export var slip_peak_long := 0.12 ## Продольное скольжение, при котором сцепление максимально
+@export var slip_peak_lat := 0.12 ## То же для увода (тангенс угла)
+@export var relaxation := 0.32 ## Длина релаксации шины, м
+
+@export_group("Двигатель и трансмиссия")
+@export var max_torque := 166.7 ## Н·м при 2000–2500 об/мин (УМЗ-451М, 75 л.с.)
+@export var drive_efficiency := 0.70 ## Доля мощности, что доходит до колёс: остальное съедают вентилятор, коробка и мосты
+@export var idle_rpm := 800.0
+@export var max_rpm := 4300.0
+@export var engine_inertia := 0.28
+@export var gears: Array[float] = [4.124, 2.641, 1.58, 1.0]
+@export var reverse_gear := 5.224
+@export var low_range_ratio := 1.94
+@export var final_drive := 5.125
+@export var shift_time := 0.8 ## Сколько тяги нет при переключении, с
+@export var clutch_torque := 320.0
+@export var open_diff_friction := 40.0 ## Внутреннее трение открытого дифференциала, Н·м
+
+@export_group("Мосты")
+@export var axle_clearance := 0.22 ## Редуктор над низом колеса, м
+@export var axle_stiffness := 110000.0 ## Удар редуктором о твёрдое, Н/м
+
+@export_group("Управление")
+@export var max_steer_deg := 28.0
+@export var steer_speed := 1.1 ## рад/с
+@export var steer_grip_share := 0.75 ## Какую долю сцепления руль тратит на поворот. Больше — резче, но легче лечь на бок
+@export var crawl_throttle := 0.5 ## Доля газа с зажатым Shift
+@export var brake_torque_front := 1250.0
+@export var brake_torque_rear := 870.0
+@export var handbrake_torque := 3500.0
+
+# --- состояние, которое читают приборы и тесты ---
+var gear := 1 ## -1 задняя, 0 нейтраль, 1..4
+var automatic := true
+var four_wheel_drive := false
+var low_range := false
+var diff_lock := false
+var engine_on := false
+var engine_rpm := 800.0
+var throttle := 0.0
+var brake := 0.0
+var handbrake := 0.0
+var steer := 0.0
+var speed := 0.0 ## Продольная скорость, м/с
+var travel := PackedFloat32Array([0, 0, 0, 0])
+var load_n := PackedFloat32Array([0, 0, 0, 0])
+var omega := PackedFloat32Array([0, 0, 0, 0])
+var slip := PackedFloat32Array([0, 0, 0, 0]) ## 1 = предел сцепления, больше = скольжение
+var on_ground := PackedByteArray([0, 0, 0, 0])
+var sink := PackedFloat32Array([0, 0, 0, 0]) ## Насколько колесо ниже исходной поверхности грязи, м
+var slip_speed := PackedFloat32Array([0, 0, 0, 0]) ## Пробуксовка, м/с (плюс — газ, минус — юз)
+var axle_load := PackedFloat32Array([0, 0]) ## Вес, который лежит на мостах, а не на колёсах, Н
+var mud: MudField
+
+## Если задано, управление берётся отсюда, а не с клавиатуры (для тестов):
+## Vector3(газ/тормоз -1..1, руль -1..1 вправо, ручник 0..1)
+var override_input = null
+
+var _hub: Array[Vector3] = []
+var _kerb_mass := 0.0 ## Пустая машина без колёс и мостов, кг
+var _kerb_com := Vector3.ZERO
+var _kerb_inertia := Vector3.ZERO
+var _static_load := PackedFloat32Array([0, 0, 0, 0])
+var _deflection: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+var _spin := PackedFloat32Array([0, 0, 0, 0])
+var _steer_angle := PackedFloat32Array([0, 0, 0, 0])
+var _shift_timer := 0.0
+var _shift_lock := 0.0
+var _parts := {}
+var _rest := {}
+var _hub_v := PackedFloat32Array([0, 0, 0, 0]) ## Вертикальная скорость колёс, м/с
+var _last_reach := PackedFloat32Array([NAN, NAN, NAN, NAN])
+var _axle_push := PackedFloat32Array([0, 0]) ## Чем земля и грязь подпирают мост снизу, Н
+var _axle_side := PackedFloat32Array([0, 0]) ## Боковая сила шин на мосту, Н
+var _grip_now := 0.8
+var _ray := PhysicsRayQueryParameters3D.new()
+var _bed := PackedFloat32Array([NAN, NAN, NAN, NAN]) ## Высота, на которой грязь держит низ колеса
+
+const SUBSTEPS := 8
+const RAY_ANGLES: Array[float] = [-60.0, -40.0, -20.0, 0.0, 20.0, 40.0, 60.0]
+const RAY_ROWS: Array[float] = [-0.07, 0.07]
+
+const PARTS: Array[String] = ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR", "Axle_F", "Axle_R", "Hub_FL", "Hub_FR",
+	"ArmF", "PropF", "PropR", "SpringF_L", "SpringF_R", "ShockF_L", "ShockF_R", "LeafR_L", "LeafR_R", "ShockR_L", "ShockR_R"]
+## Есть не у каждой модели: у ржавой спереди рессоры вместо рычагов
+const OPTIONAL: Array[String] = ["ArmF", "ShockF_L", "ShockF_R", "ShockR_L", "ShockR_R"]
+
+@onready var chassis: Node3D = $Chassis
+
+
+## Вызвать из _ready машины.
+func _setup_physics() -> void:
+	can_sleep = false
+	for n in ["FL", "FR", "RL", "RR"]:
+		_hub.append(_part("Wheel_" + n).position)
+	for n in PARTS:
+		_part(n)
+	_kerb_mass = mass
+	_kerb_com = center_of_mass
+	_kerb_inertia = inertia
+	# Нагрузка пустой машины: с ней подвеска стоит в нуле хода, люди и груз её сажают.
+	var zf := _hub[FL].z
+	var zr := _hub[RL].z
+	var com := FRAME.affine_inverse() * center_of_mass
+	var front_share := (zr - com.z) / (zr - zf)
+	for i in 4:
+		_static_load[i] = mass * G * 0.5 * (front_share if i < 2 else 1.0 - front_share)
+	_ray.exclude = [get_rid()]
+	_ray.collision_mask = 1
+	mud = get_tree().get_first_node_in_group(&"mud")
+
+
+## Люди и груз: x, y, z — место внутри машины, w — вес в кг.
+func set_load(items: Array[Vector4]) -> void:
+	var total := _kerb_mass
+	var moment := _kerb_com * _kerb_mass
+	for it in items:
+		total += it.w
+		moment += Vector3(it.x, it.y, it.z) * it.w
+	var com := moment / total
+	var i := _kerb_inertia + _point_inertia(_kerb_com - com, _kerb_mass)
+	for it in items:
+		i += _point_inertia(Vector3(it.x, it.y, it.z) - com, it.w)
+	mass = total
+	center_of_mass = com
+	inertia = i
+
+
+func _point_inertia(r: Vector3, m: float) -> Vector3:
+	return Vector3(r.y * r.y + r.z * r.z, r.x * r.x + r.z * r.z, r.x * r.x + r.y * r.y) * m
+
+
+## Машина в осях физики: вперёд — -Z.
+func frame() -> Transform3D:
+	return global_transform * FRAME
+
+
+## Стоит ли колесо на месте. Без него машина опирается на барабан.
+func has_wheel(_i: int) -> bool:
+	return true
+
+
+func _radius(i: int) -> float:
+	return wheel_radius if has_wheel(i) else 0.14
+
+
+func _part(n: String) -> Node3D:
+	if not _parts.has(n):
+		var node := chassis.get_node_or_null(n) as Node3D
+		if node == null and n in OPTIONAL:
+			return null
+		assert(node != null, "В модели нет детали " + n)
+		_parts[n] = node
+		_rest[n] = node.transform
+	return _parts[n]
+
+
+## Один тик физики. Зовёт только владелец машины.
+func _simulate(dt: float) -> void:
+	speed = -frame().basis.z.dot(linear_velocity)
+	_read_controls(dt)
+	_update_gearbox(dt)
+	var contacts := _solve_suspension(dt)
+	_solve_drive_and_tires(contacts, dt)
+	_solve_mud_drag(contacts, dt)
+	_solve_axles(dt)
+	apply_central_force(-linear_velocity * linear_velocity.length() * 1.25)  # воздух
+
+
+## Машина только что стала нашей: ход подвески и обороты колёс уже пришли по сети,
+## остальное накопится за пару тиков.
+func _take_over() -> void:
+	for i in 4:
+		_deflection[i] = Vector2.ZERO
+		_bed[i] = NAN
+		_hub_v[i] = 0.0
+		_last_reach[i] = NAN
+
+
+# --- управление -----------------------------------------------------------
+
+## Управление живого водителя в том же виде, что override_input. Переопределяет машина.
+func _driver_input() -> Vector3:
+	return Vector3(0, 0, 1)
+
+
+func _read_controls(dt: float) -> void:
+	var drive := 0.0
+	var turn := 0.0
+	var hand := 0.0
+	if override_input != null:
+		drive = override_input.x
+		turn = override_input.y
+		hand = override_input.z
+	else:
+		var input := _driver_input()
+		drive = input.x
+		turn = input.y
+		hand = input.z
+
+	var want_throttle := maxf(drive, 0.0)
+	var want_brake := maxf(-drive, 0.0)
+	if automatic:
+		# «Назад» при движении вперёд тормозит, после остановки включает заднюю.
+		if drive < -0.05 and speed < 0.6 and gear > 0:
+			_set_gear(-1)
+		elif drive > 0.05 and speed > -0.6 and gear < 1:
+			_set_gear(1)
+		if gear == -1:
+			want_throttle = maxf(-drive, 0.0)
+			want_brake = maxf(drive, 0.0)
+	throttle = move_toward(throttle, want_throttle, dt * (1.8 if want_throttle > throttle else 5.0))
+	brake = move_toward(brake, want_brake, dt * 3.5)
+	handbrake = move_toward(handbrake, hand, dt * 6.0)
+
+	# Руль не даёт повернуть круче, чем удержат шины, иначе передок просто сносит.
+	# В заносе предел расширяется в сторону сноса, чтобы можно было поймать машину.
+	var base := _hub[RL].z - _hub[FL].z
+	var hold := atan(base * _grip_now * steer_grip_share * G / maxf(speed * speed, 1.0)) + 0.02
+	var b := frame().basis
+	var rear_v := linear_velocity + angular_velocity.cross(b * Vector3(0.0, 0.0, _hub[RL].z))
+	var drift := atan2(b.x.dot(rear_v), maxf(speed, 3.0)) if speed > 3.0 else 0.0
+	var limit := minf(hold + maxf(drift * signf(turn), 0.0), deg_to_rad(max_steer_deg))
+	var rate := steer_speed * lerpf(1.0, 0.55, clampf(absf(speed) / 20.0, 0.0, 1.0))
+	steer = move_toward(steer, turn * limit, (rate if turn != 0.0 else rate * 1.4) * dt)
+	_aim_wheels()
+
+
+## Аккерман: внутреннее колесо поворачивает круче.
+func _aim_wheels() -> void:
+	var base := _hub[RL].z - _hub[FL].z
+	var half := _hub[FR].x
+	var t := tan(steer)
+	_steer_angle[FL] = atan(base * t / (base + half * t))
+	_steer_angle[FR] = atan(base * t / (base - half * t))
+
+
+## Пониженная включается только почти на месте, как на настоящей раздатке.
+func set_low_range(on: bool) -> bool:
+	if absf(speed) > 3.0:
+		return false
+	low_range = on
+	_shift_timer = 0.3
+	return true
+
+
+## Ставит машину на колёса рядом с текущим местом.
+func respawn() -> void:
+	var f := frame()
+	var yaw := f.basis.get_euler().y
+	if absf(f.basis.z.y) > 0.95:  # стоит на носу или корме: направление берём по крыше
+		yaw = atan2(f.basis.y.x, f.basis.y.z)
+	place(_free_spot(Transform3D(Basis(Vector3.UP, yaw), f.origin + Vector3.UP * 1.2)))
+
+
+## Если на этом месте стоит обломок или дерево, отступает назад, потом вперёд, пока не станет свободно.
+func _free_spot(t: Transform3D) -> Transform3D:
+	var space := get_world_3d().direct_space_state
+	var box := BoxShape3D.new()
+	box.size = Vector3(2.2, 2.4, 4.9)
+	var room := PhysicsShapeQueryParameters3D.new()
+	room.shape = box
+	room.collision_mask = Net.LAYER_ITEMS | Net.LAYER_BORDER
+	room.exclude = [get_rid()]
+	for back: float in [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, -4.0, -6.0, -8.0, -10.0, -12.0]:
+		var at := t.origin + t.basis.z * back
+		var down := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 4.0, at + Vector3.DOWN * 8.0, 1, [get_rid()])
+		var ground := space.intersect_ray(down)
+		if ground.is_empty():
+			continue
+		room.transform = Transform3D(t.basis, ground.position + Vector3.UP * 1.7)
+		if space.intersect_shape(room, 1).is_empty():
+			var y: float = ground.position.y + 0.6
+			if mud and mud.contains(ground.position):
+				y = maxf(y, mud.surface(at.x, at.z) + 0.3)
+			return Transform3D(t.basis, Vector3(at.x, y, at.z))
+	return t
+
+
+## Ставит машину. t — в осях физики.
+func place(t: Transform3D) -> void:
+	global_transform = t * FRAME.affine_inverse()
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	for i in 4:
+		omega[i] = 0.0
+		travel[i] = -travel_droop[i >> 1] * 0.5
+		_deflection[i] = Vector2.ZERO
+		_bed[i] = NAN
+		_hub_v[i] = 0.0
+		_last_reach[i] = NAN
+	reset_physics_interpolation()
+
+
+func _set_gear(g: int) -> void:
+	if g == gear:
+		return
+	gear = g
+	_shift_timer = shift_time
+	_shift_lock = 1.1
+
+
+func _update_gearbox(dt: float) -> void:
+	_shift_timer = maxf(_shift_timer - dt, 0.0)
+	_shift_lock = maxf(_shift_lock - dt, 0.0)
+	if not automatic or gear < 1 or _shift_lock > 0.0:
+		return
+	# Решаем по скорости машины, а не колёс: иначе при буксовании коробка уйдёт вверх.
+	var rpm := absf(speed) / wheel_radius * total_ratio(gear) * RAD_TO_RPM
+	var up_at := lerpf(2300.0, 3500.0, throttle)
+	if rpm > up_at and gear < gears.size():
+		_set_gear(gear + 1)
+	elif gear > 1:
+		var lower := absf(speed) / wheel_radius * total_ratio(gear - 1) * RAD_TO_RPM
+		if rpm < lerpf(1100.0, 1700.0, throttle) and lower < up_at * 0.9:
+			_set_gear(gear - 1)
+
+
+func total_ratio(g: int) -> float:
+	if g == 0:
+		return 0.0
+	var r := -reverse_gear if g < 0 else gears[g - 1]
+	return r * final_drive * (low_range_ratio if low_range else 1.0)
+
+
+func engine_torque(rpm: float) -> float:
+	# Полка 2000–2500 об/мин, к 4000 спад до 132 Н·м (это и есть 75 л.с.), затем отсечка.
+	var x := (rpm - 2250.0) / 1750.0
+	var t := max_torque * (1.0 - 0.21 * x * x)
+	return maxf(t, 0.0) * clampf((max_rpm + 150.0 - rpm) / 150.0, 0.0, 1.0)
+
+
+# --- подвеска -------------------------------------------------------------
+
+class Contact:
+	var point := Vector3.ZERO
+	var normal := Vector3.UP
+	var forward := Vector3.FORWARD
+	var side := Vector3.RIGHT
+	var v_long := 0.0
+	var v_lat := 0.0
+	var grip := 0.8
+	var rolling := 0.02
+	var load := 0.0
+	var soft := 1.0 ## Во сколько раз больше нужно проскальзывание до пика тяги
+	var wall_long := 0.0 ## Высота грязи перед колесом, м
+	var wall_side := 0.0 ## Высота стенки колеи сбоку, м
+	var terrain := true
+	var push := 0.0 ## Сопротивление грязи впереди, Н/м³
+
+
+## Мост — отдельная масса между землёй и кузовом: снизу шины, сверху рессоры.
+## Удар сначала достаётся мосту, а до кузова доходит только то, что пропустят рессоры.
+func _solve_suspension(dt: float) -> Array:
+	var space := get_world_3d().direct_space_state
+	var xf := frame()
+	var up := xf.basis.y
+	var com := global_transform * center_of_mass
+	var contacts := [null, null, null, null]
+	var body_v := PackedFloat32Array([0, 0, 0, 0]) ## Скорость кузова над колесом вдоль его вертикали
+	var ground_v := PackedFloat32Array([0, 0, 0, 0]) ## С какой скоростью земля под колесом поднимается
+	var reach := PackedFloat32Array([0, 0, 0, 0]) ## Ход, при котором шина только касается земли
+
+	for i in 4:
+		body_v[i] = (linear_velocity + angular_velocity.cross(xf * _hub[i] - com)).dot(up)
+		var c := _mud_contact(i, _cast_wheel(i, space, xf), xf, dt)
+		contacts[i] = c
+		reach[i] = -10.0 if c == null else c.load  # load временно хранит ход
+		if c != null and not is_nan(_last_reach[i]):
+			ground_v[i] = clampf((reach[i] - _last_reach[i]) / dt + body_v[i], -3.0, 3.0)
+		_last_reach[i] = NAN if c == null else reach[i]
+
+	var h := dt / SUBSTEPS
+	for a in 2:
+		var l := a * 2
+		var r := l + 1
+		var half := _hub[r].x
+		var lever := spring_base[a] / half
+		var bump := travel_bump[a]
+		var droop := travel_droop[a]
+		var k := spring_front if a == 0 else spring_rear
+		var bar := anti_roll_front if a == 0 else 0.0
+		var cos_l: float = 1.0 if contacts[l] == null else maxf(contacts[l].normal.dot(up), 0.3)
+		var cos_r: float = 1.0 if contacts[r] == null else maxf(contacts[r].normal.dot(up), 0.3)
+		# Боковая сила давит на мост внизу, а кузов держится за него выше: мост кренится сам
+		var couple := _axle_side[a] * roll_center / (2.0 * half)
+		var ext_l := _axle_push[a] * 0.5 - couple - unsprung_mass * G * up.y
+		var ext_r := _axle_push[a] * 0.5 + couple - unsprung_mass * G * up.y
+		var sum_l := 0.0
+		var sum_r := 0.0
+		var tire_l := 0.0
+		var tire_r := 0.0
+		for s in SUBSTEPS:
+			var time := s * h
+			var mid := (travel[l] + travel[r]) * 0.5
+			var dif := (travel[r] - travel[l]) * 0.5 * lever
+			var vl := _hub_v[l] - body_v[l]
+			var vr := _hub_v[r] - body_v[r]
+			var vm := (vl + vr) * 0.5
+			var vd := (vr - vl) * 0.5 * lever
+			var fl := _spring_force(a, _static_load[l], k, mid - dif, vm - vd) - dif * 2.0 * bar
+			var fr := _spring_force(a, _static_load[r], k, mid + dif, vm + vd) + dif * 2.0 * bar
+			var nl := _tire_load(reach[l] + (ground_v[l] - body_v[l]) * time - travel[l], ground_v[l] - _hub_v[l])
+			var nr := _tire_load(reach[r] + (ground_v[r] - body_v[r]) * time - travel[r], ground_v[r] - _hub_v[r])
+			_hub_v[l] += (nl * cos_l + ext_l - fl * (1.0 + lever) * 0.5 - fr * (1.0 - lever) * 0.5) / unsprung_mass * h
+			_hub_v[r] += (nr * cos_r + ext_r - fr * (1.0 + lever) * 0.5 - fl * (1.0 - lever) * 0.5) / unsprung_mass * h
+			travel[l] = clampf(travel[l] + (_hub_v[l] - body_v[l]) * h, -droop - 0.05, bump + 0.05)
+			travel[r] = clampf(travel[r] + (_hub_v[r] - body_v[r]) * h, -droop - 0.05, bump + 0.05)
+			sum_l += fl
+			sum_r += fr
+			tire_l += nl
+			tire_r += nr
+		var mount := Vector3(spring_base[a], _hub[r].y, _hub[r].z)
+		apply_force(up * sum_r / SUBSTEPS, xf * mount - global_position)
+		apply_force(up * sum_l / SUBSTEPS, xf * (mount * Vector3(-1, 1, 1)) - global_position)
+		load_n[l] = tire_l / SUBSTEPS
+		load_n[r] = tire_r / SUBSTEPS
+
+	for i in 4:
+		on_ground[i] = 1 if load_n[i] > 1.0 else 0
+		if not on_ground[i]:
+			contacts[i] = null
+			continue
+		var c: Contact = contacts[i]
+		c.load = load_n[i]
+		# Склон кочки толкает колесо вбок и назад: об неё спотыкаешься, а не взлетаешь
+		apply_force((c.normal - up * c.normal.dot(up)) * c.load, xf * (_hub[i] + Vector3.UP * travel[i]) - global_position)
+		var fwd := (xf.basis * Basis(Vector3.UP, -_steer_angle[i])) * Vector3.FORWARD
+		c.forward = (fwd - c.normal * fwd.dot(c.normal)).normalized()
+		c.side = c.forward.cross(c.normal)
+		var v := linear_velocity + angular_velocity.cross(c.point - com)
+		c.v_long = v.dot(c.forward)
+		c.v_lat = v.dot(c.side)
+	return contacts
+
+
+## Рессора, амортизатор, трение листов, отбойник и ограничитель отбоя.
+func _spring_force(a: int, preload_n: float, k: float, t: float, v: float) -> float:
+	var f := preload_n + k * t
+	# Клапаны амортизатора: на резком ударе он мягче, иначе пробивал бы в кузов
+	var slow := clampf(v, -0.4, 0.4)
+	f += (slow + (v - slow) * (0.35 if v > 0.0 else 0.6)) * (damper_bump if v > 0.0 else damper_rebound)
+	f += leaf_friction * clampf(v / 0.04, -1.0, 1.0)
+	var over := t - (travel_bump[a] - 0.05)
+	if over > 0.0:  # резина отбойника возвращает лишь треть энергии
+		f += bump_stop * over * over * (1.0 if v > 0.0 else 0.35)
+	if t < -travel_droop[a]:
+		f += 150000.0 * (t + travel_droop[a])
+	return f
+
+
+func _tire_load(squash: float, rate: float) -> float:
+	if squash <= 0.0:
+		return 0.0
+	return clampf(tire_stiffness * squash + tire_damping * rate, 0.0, 38000.0)
+
+
+## Веер лучей повторяет нижнюю дугу колеса, поэтому оно накатывает на кочку, а не проваливается.
+## Возвращает контакт, где в load лежит нужный ход подвески, или null.
+func _cast_wheel(i: int, space: PhysicsDirectSpaceState3D, xf: Transform3D) -> Contact:
+	const START := 0.25
+	var radius := _radius(i)
+	var best: Contact = null
+	var hub := _hub[i] + Vector3.UP * (travel_bump[i >> 1] + START)
+	var steer_basis := Basis(Vector3.UP, -_steer_angle[i])
+	for a in RAY_ANGLES:
+		var sa := sin(deg_to_rad(a))
+		var ca := cos(deg_to_rad(a))
+		var reach := START + travel_bump[i >> 1] + travel_droop[i >> 1] + radius * ca
+		for row in RAY_ROWS:
+			var from := hub + steer_basis * Vector3(row, 0.0, -radius * sa)
+			_ray.from = xf * from
+			_ray.to = xf * (from + Vector3.DOWN * reach)
+			var hit := space.intersect_ray(_ray)
+			if hit.is_empty():
+				continue
+			var dist: float = _ray.from.distance_to(hit.position)
+			var t := travel_bump[i >> 1] + START - dist + radius * ca
+			if best == null or t > best.load + 0.0005:
+				best = Contact.new()
+				best.load = t
+				best.point = hit.position
+				best.normal = hit.normal
+				best.terrain = hit.collider.has_method("get_surface")
+				if hit.collider.has_method("get_surface"):
+					var s: Vector2 = hit.collider.get_surface(hit.position)
+					best.grip = s.x
+					best.rolling = s.y
+	if best != null:
+		# Точку контакта держим посередине ширины шины, чтобы не дёргало между рядами лучей.
+		var axle := xf.basis * steer_basis * Vector3.RIGHT
+		if not best.terrain:
+			# Бревно или ступень: колесо упирается в кромку, сила идёт от неё к ступице
+			var center := xf * (_hub[i] + Vector3.UP * best.load)
+			var n := center - best.point
+			n -= axle * n.dot(axle)
+			best.normal = n.normalized()
+		best.point -= axle * (best.point - xf * _hub[i]).dot(axle)
+	return best
+
+
+# --- грязь ----------------------------------------------------------------
+
+## Решает, держит колесо твёрдое дно или сама грязь, и продавливает колею.
+##
+## Высота _bed — уровень, на котором сейчас стоит низ колеса. Под нагрузкой он стремится к глубине,
+## где грязь держит вес; при качении свежая грязь впереди его поднимает, поэтому быстро едущая
+## машина тонет меньше. Буксование размешивает грязь и выгребает её из-под колеса.
+func _mud_contact(i: int, c: Contact, xf: Transform3D, dt: float) -> Contact:
+	sink[i] = 0.0
+	var radius := _radius(i)
+	if mud == null:
+		return c
+	var hub := xf * (_hub[i] + Vector3.UP * travel[i])
+	if not mud.contains(hub):
+		_bed[i] = NAN
+		return c
+	var fwd3 := xf.basis * Basis(Vector3.UP, -_steer_angle[i]) * Vector3.FORWARD
+	var fwd := Vector2(fwd3.x, fwd3.z).normalized()
+	var v := linear_velocity + angular_velocity.cross(hub - global_transform * center_of_mass)
+	var v_long := v.x * fwd.x + v.z * fwd.y
+	var v_side := -v.x * fwd.y + v.z * fwd.x
+	var dir := _heading(v_long, omega[i])
+	var here := mud.surface(hub.x, hub.z)
+	var ahead := mud.surface(hub.x + fwd.x * dir * 0.42, hub.z + fwd.y * dir * 0.42)
+	var rest := mud.rest(hub.x, hub.z)
+	var hard := mud.bottom(hub.x, hub.z)
+	var wet := mud.churn(hub.x, hub.z)
+	var spin := omega[i] * radius - v_long
+	var free_bottom := (xf * (_hub[i] + Vector3.DOWN * travel_droop[i >> 1])).y - radius
+
+	var bed := _bed[i]
+	if is_nan(bed) or free_bottom > here:
+		bed = here
+	if on_ground[i]:
+		var target := maxf(rest - mud.sink_depth(load_n[i], wet, rest - hard), hard)
+		bed += (ahead - bed) * minf(absf(v_long) / 0.8 * dt, 1.0)
+		if bed > target:
+			bed += (target - bed) * (1.0 - exp(-dt / 0.12))
+		bed -= maxf(absf(spin) - 0.6, 0.0) * 0.022 * dt
+	bed = maxf(bed, hard)
+	_bed[i] = bed
+
+	# Ход подвески, при котором низ колеса стоит на bed
+	var base := xf * _hub[i]
+	var t := (bed + radius - base.y) / maxf(xf.basis.y.y, 0.4)
+	if t < -travel_droop[i >> 1]:
+		return c
+	if c == null or t > c.load - 0.02:
+		var firm := c != null and c.load > t - 0.02  # колесо достало до дна
+		var m := Contact.new()
+		m.load = maxf(t, c.load) if firm else t
+		m.point = Vector3(hub.x, bed, hub.z)
+		m.normal = c.normal if firm else Vector3.UP
+		m.grip = lerpf(mud.grip, mud.grip_churned, wet)
+		if firm:
+			m.grip = maxf(m.grip, c.grip * (1.0 - 0.25 * wet))
+		m.rolling = 0.05
+		m.soft = 2.0
+		c = m
+	c.wall_long = clampf(ahead - bed, 0.0, radius)
+	c.push = mud.push_resistance(hub.x + fwd.x * dir * 0.42, hub.z + fwd.y * dir * 0.42)
+	var away := 0.3 * (1.0 if v_side >= 0.0 else -1.0)
+	c.wall_side = clampf(mud.surface(hub.x - fwd.y * away, hub.z + fwd.x * away) - bed, 0.0, radius)
+	sink[i] = maxf(rest - bed, 0.0)
+	if on_ground[i] and (here > bed + 0.002 or absf(spin) > 0.6 or absf(v_long) > 0.05):
+		var stir := (absf(v_long) * 0.10 + maxf(absf(spin) - 0.4, 0.0) * 0.35) * dt
+		mud.press_wheel(Vector3(hub.x, bed, hub.z), fwd, bed, radius, 0.12, stir)
+	return c
+
+
+## Куда едем: по скорости, а если стоим — куда крутятся колёса.
+func _heading(v: float, spin: float) -> float:
+	var s := v if absf(v) > 0.05 else spin
+	return 1.0 if s >= 0.0 else -1.0
+
+
+## Колесо толкает грязь перед собой и упирается боком в стенку колеи.
+func _solve_mud_drag(contacts: Array, dt: float) -> void:
+	if mud == null:
+		return
+	for i in 4:
+		var c: Contact = contacts[i]
+		if c == null or is_nan(_bed[i]):
+			continue
+		var f_long := c.push * 0.24 * c.wall_long ** 2 * (1.0 + 0.2 * absf(c.v_long))
+		var f_side := mud.resistance * 0.7 * c.wall_side ** 2 * (1.0 + 0.2 * absf(c.v_lat))
+		var at := c.point + Vector3.UP * 0.1 - global_position
+		apply_force(-c.forward * _resist(f_long, c.v_long, mass * 0.25, dt)
+			- c.side * _resist(f_side, c.v_lat, mass * 0.25, dt), at)
+	mud.relax_around(global_position)
+
+
+## Сила сопротивления, которая тормозит, но никогда не разгоняет в обратную сторону.
+func _resist(force: float, v: float, m: float, dt: float) -> float:
+	return signf(v) * minf(force, absf(v) * m / dt * 0.3)
+
+
+## Мосты: ложатся на гребень между колеями и бьются о твёрдое. Так машина «садится на мосты».
+func _solve_axles(dt: float) -> void:
+	var xf := frame()
+	var com := global_transform * center_of_mass
+	var space := get_world_3d().direct_space_state
+	for a in 2:
+		axle_load[a] = 0.0
+		var l := a * 2
+		var axle_v := (_hub_v[l] + _hub_v[l + 1]) * 0.5
+		var mid := (travel[l] + travel[l + 1]) * 0.5
+		var low := Vector3(0.0, _hub[l].y - wheel_radius + axle_clearance + mid, _hub[l].z)
+
+		# Твёрдая земля под редуктором
+		var p := xf * low
+		_ray.from = xf * (low + Vector3.UP * 0.3)
+		_ray.to = p
+		var hit := space.intersect_ray(_ray)
+		if not hit.is_empty():
+			var v := linear_velocity + angular_velocity.cross(hit.position - com)
+			var n: Vector3 = hit.normal
+			var f := clampf(axle_stiffness * p.distance_to(hit.position) - axle_v * 7000.0, 0.0, 25000.0)
+			var t := v - n * v.dot(n)
+			var drag := t.normalized() * _resist(f * 0.45, t.length(), mass * 0.5, dt)
+			apply_force(-drag, hit.position - global_position)
+			axle_load[a] += f
+
+		_axle_push[a] = axle_load[a]
+		if mud == null or not mud.contains(p):
+			continue
+		var right := Vector2(xf.basis.x.x, xf.basis.x.z).normalized()
+		var v := linear_velocity + angular_velocity.cross(p - com)
+		var flat := Vector3(v.x, 0.0, v.z)
+		# Сопротивляется только та грязь, что впереди по ходу: назад по смятому гребню легче
+		var ahead := Vector2(-xf.basis.z.x, -xf.basis.z.z).normalized() * 0.3 * _heading(speed, omega[RL] + omega[RR])
+		var front_h := mud.surface(p.x + ahead.x, p.z + ahead.y)
+		var push := mud.push_resistance(p.x + ahead.x, p.z + ahead.y)
+		# Редуктор (узкий и низкий) и чулок моста (широкий, на 10 см выше)
+		for part: Vector3 in [Vector3(0.18, 0.0, 0.34), Vector3(0.55, 0.1, 0.12)]:
+			var y := p.y + part.y
+			var h := clampf(mud.surface(p.x, p.z) - y, 0.0, 0.4)
+			if h <= 0.0:
+				continue
+			var area := part.x * 2.0 * part.z
+			var up := maxf(area * 215000.0 * h - axle_v * area * 25000.0, 0.0)
+			var wall := clampf(front_h - y, 0.0, 0.4)
+			var drag := push * part.x * 2.0 * wall * wall * (1.0 + 0.3 * flat.length()) + up * 0.25
+			apply_force(-flat.normalized() * _resist(drag, flat.length(), mass * 0.5, dt), p - global_position)
+			axle_load[a] += up
+			_axle_push[a] += up
+			mud.press_bar(p, right, part.x, y, (0.02 + flat.length() * 0.35) * dt)
+
+
+# --- двигатель, мосты, шины -----------------------------------------------
+
+func _solve_drive_and_tires(contacts: Array, dt: float) -> void:
+	var h := dt / SUBSTEPS
+	var ratio := total_ratio(gear) if _shift_timer <= 0.0 else 0.0
+	var we := engine_rpm / RAD_TO_RPM
+	var sum: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+	var gas := throttle if _shift_timer <= 0.0 and engine_on else 0.0
+	# Заглушенный мотор отсоединён от колёс
+	if not engine_on:
+		ratio = 0.0
+	var idle := idle_rpm
+	var rpm_cap := lerpf(1200.0, max_rpm + 900.0, gas ** 1.1)
+	var clutch_from := 750.0 + 550.0 * gas  # с газом сцепление схватывает на более высоких оборотах
+
+	for _s in SUBSTEPS:
+		# Шины
+		for i in 4:
+			var c: Contact = contacts[i]
+			if c == null:
+				_deflection[i] = Vector2.ZERO
+				slip[i] = 0.0
+				continue
+			var f := _tire_force(i, c, h)
+			sum[i] += f
+			omega[i] -= f.x * _radius(i) / wheel_inertia * h
+			_brake_wheel(i, c.rolling * c.load * _radius(i), h)
+
+		# Двигатель
+		var rpm := we * RAD_TO_RPM
+		# На низких оборотах мотор тянет почти в полную силу уже на половине газа,
+		# зато выше оборотов, заданных педалью, не раскручивается: можно ехать внатяг
+		var fill := (1.0 - (1.0 - gas) ** 2.5) * clampf((rpm_cap - rpm) / 900.0, 0.0, 1.0)
+		var te := engine_torque(rpm) * drive_efficiency * fill - (12.0 + rpm * 0.009) * (1.0 - gas)
+		if not engine_on:
+			te = -25.0
+		elif rpm < idle:
+			te += (idle - rpm) * 0.8
+		we = maxf(we + te / engine_inertia * h, 30.0 if engine_on else 0.0)
+
+		# Сцепление: импульс выравнивает обороты, но не больше, чем диск может передать
+		if ratio != 0.0:
+			var driven := 4.0 if four_wheel_drive else 2.0
+			var shaft := (omega[RL] + omega[RR]) * 0.5
+			if four_wheel_drive:
+				shaft = (shaft * 2.0 + omega[FL] + omega[FR]) * 0.25
+			var grab := clampf((we * RAD_TO_RPM - clutch_from) / 750.0, 0.0, 1.0) * clutch_torque * h
+			var inv := 1.0 / engine_inertia + ratio * ratio / (driven * wheel_inertia)
+			var j := clampf((we - shaft * ratio) / inv, -grab, grab)
+			we -= j / engine_inertia
+			var dw := j * ratio / (driven * wheel_inertia)
+			omega[RL] += dw
+			omega[RR] += dw
+			if four_wheel_drive:
+				omega[FL] += dw
+				omega[FR] += dw
+
+		# Дифференциалы: открытый почти не выравнивает колёса, блокированный — жёстко
+		_couple_axle(RL, RR, h, true)
+		_couple_axle(FL, FR, h, four_wheel_drive)
+		if four_wheel_drive:  # межосевого дифференциала у УАЗа нет: мосты связаны жёстко
+			var d := (omega[RL] + omega[RR] - omega[FL] - omega[FR]) * 0.25
+			omega[RL] -= d
+			omega[RR] -= d
+			omega[FL] += d
+			omega[FR] += d
+
+		for i in 4:
+			var tb := brake * (brake_torque_front if i < 2 else brake_torque_rear)
+			if i >= 2:
+				tb += handbrake * handbrake_torque
+			_brake_wheel(i, tb, h)
+
+	engine_rpm = we * RAD_TO_RPM
+	_axle_side[0] = 0.0
+	_axle_side[1] = 0.0
+	for i in 4:
+		var c: Contact = contacts[i]
+		slip_speed[i] = 0.0 if c == null else omega[i] * _radius(i) - c.v_long
+		if c != null:
+			var f: Vector2 = sum[i] / SUBSTEPS
+			var at := c.point - global_position
+			apply_force(c.forward * f.x, at)
+			apply_force(c.side * f.y, at + global_basis.y * roll_center)
+			_axle_side[i >> 1] += f.y
+			_grip_now = lerpf(_grip_now, c.grip, 0.05)
+
+
+## Шина как щётка: пятно контакта растягивается, пока не сорвётся.
+## Благодаря накоплению деформации машина честно стоит на склоне и не ползёт.
+func _tire_force(i: int, c: Contact, h: float) -> Vector2:
+	var surface_speed := omega[i] * _radius(i)
+	var slide := Vector2(surface_speed - c.v_long, -c.v_lat)
+	var peak := Vector2(slip_peak_long, slip_peak_lat) * relaxation * c.soft
+	var d := _deflection[i]
+	d = (d + slide * h) / (1.0 + absf(surface_speed) / relaxation * h)
+	var norm := (d / peak).length()
+	if norm > 5.0:
+		d *= 5.0 / norm
+		norm = 5.0
+	_deflection[i] = d
+	slip[i] = norm
+	var mu := c.grip * tire_grip * clampf(1.0 - (c.load - 6300.0) * 0.000012, 0.8, 1.06)
+	var limit := mu * c.load
+	# Кривая: рост до пика при norm = 1, затем спад до ~80 %
+	var k := sin(1.45 * atan(1.9 * norm)) / norm if norm > 0.001 else 1.45 * 1.9
+	var f := (d / peak) * k * limit
+	f += slide * 2500.0 * clampf(1.0 - norm, 0.0, 1.0)  # вязкость резины гасит дрожь
+	return f.limit_length(limit)
+
+
+func _brake_wheel(i: int, torque: float, h: float) -> void:
+	omega[i] = move_toward(omega[i], 0.0, torque / wheel_inertia * h)
+
+
+func _couple_axle(a: int, b: int, h: float, driven: bool) -> void:
+	var d := (omega[a] - omega[b]) * 0.5
+	if not (diff_lock and driven):
+		var m := open_diff_friction / wheel_inertia * h if driven else 0.0
+		d = clampf(d, -m, m)
+	omega[a] -= d
+	omega[b] += d
+
+
+# --- картинка -------------------------------------------------------------
+
+## Ставит колёса, мосты и рессоры по travel, omega и повороту руля. Работает у всех.
+func _update_visuals(dt: float) -> void:
+	for axle in 2:
+		var l := axle * 2
+		var r := l + 1
+		var half := _hub[r].x
+		var mid := (travel[l] + travel[r]) * 0.5
+		var tilt := (travel[r] - travel[l]) / (2.0 * half)
+		var roll := Basis(Vector3.BACK, atan(tilt))
+		var tag := "F" if axle == 0 else "R"
+		var rest: Transform3D = _rest["Axle_" + tag]
+		_parts["Axle_" + tag].transform = Transform3D(roll * rest.basis, rest.origin + Vector3.UP * mid)
+		for i in [l, r]:
+			_spin[i] = fposmod(_spin[i] + omega[i] * dt, TAU)
+			var suffix: String = tag + ("L" if i == l else "R")
+			var lift := Vector3.UP * travel[i]
+			var turn := roll * Basis(Vector3.UP, -_steer_angle[i])
+			var wr: Transform3D = _rest["Wheel_" + suffix]
+			_parts["Wheel_" + suffix].transform = Transform3D(
+				turn * Basis(Vector3.RIGHT, -_spin[i]) * wr.basis, wr.origin + lift)
+			if axle == 0:
+				var hr: Transform3D = _rest["Hub_" + suffix]
+				_parts["Hub_" + suffix].transform = Transform3D(turn * hr.basis, hr.origin + lift)
+		for n in (["SpringF_L", "SpringF_R", "ShockF_L", "ShockF_R"] if axle == 0
+				else ["LeafR_L", "LeafR_R", "ShockR_L", "ShockR_R"]):
+			if not _parts.has(n):
+				continue
+			var node: MeshInstance3D = _parts[n]
+			var height := -node.mesh.get_aabb().position.y
+			node.scale.y = maxf((height - mid - tilt * node.position.x) / height, 0.08)
+	var front := (travel[FL] + travel[FR]) * 0.5
+	var rear := (travel[RL] + travel[RR]) * 0.5
+	if _parts.has("ArmF"):
+		_parts["ArmF"].rotation.x = asin(clampf(front / 0.8, -0.5, 0.5))
+	# Кардан качается вокруг раздатки так, чтобы дальний конец шёл за мостом
+	var to_front: float = -_parts["PropF"].mesh.get_aabb().position.z
+	var to_rear: float = _parts["PropR"].mesh.get_aabb().end.z
+	_parts["PropF"].rotation.x = asin(clampf(front / to_front, -0.5, 0.5))
+	_parts["PropR"].rotation.x = -asin(clampf(rear / to_rear, -0.5, 0.5))

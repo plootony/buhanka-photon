@@ -1,0 +1,50 @@
+shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_back;
+// Слой грязи поверх готовых материалов модели. dirt: 0 чисто, 1 по самые окна.
+uniform float dirt : hint_range(0.0, 1.0) = 0.0;
+uniform bool by_height = false;
+uniform float cab_half = 0.8; // полуширина салона, куда грязь не попадает
+uniform mat4 to_car = mat4(1.0); // из координат детали в оси машины
+varying vec3 local;
+varying vec3 facing;
+
+float hash(vec3 p) {
+	uvec3 q = uvec3(ivec3(p) + 4096) * uvec3(1597334677u, 3812015801u, 2798796415u);
+	uint n = (q.x ^ q.y ^ q.z) * 1597334677u;
+	return float(n >> 8u) / 16777215.0;
+}
+float noise(vec3 p) {
+	vec3 i = floor(p), f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+		mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+
+void vertex() { local = (to_car * vec4(VERTEX, 1.0)).xyz; facing = mat3(to_car) * NORMAL; }
+
+void fragment() {
+	float big = noise(local * 4.0) * 0.6 + noise(local * 11.0) * 0.4;
+	float fine = noise(local * 45.0) * 0.6 + noise(local * 110.0) * 0.4;
+	float n = big * 0.55 + fine * 0.45;
+	float amount = dirt;
+	if (by_height) {
+		// Снизу плотный слой, выше только брызги; возле колёс грязи больше
+		float arch = exp(-pow((abs(local.z) - 1.24) / 0.65, 2.0));
+		amount = dirt * (1.05 + 0.55 * arch) - (local.y - 0.6) * 0.85;
+		amount *= smoothstep(0.0, 0.08, dirt);
+		// В салон грязь не попадает: там детали внутри кузова и стенки, повёрнутые внутрь
+		bool room = local.y > 0.84 && abs(local.x) < 1.03 && local.z > -2.1 && local.z < 2.2;
+		bool deep = abs(local.x) < cab_half && local.z > -1.95 && local.z < 2.0 && local.y < 2.1;
+		bool inward = local.y > 0.74 && abs(local.x) < 1.03 && abs(local.z) < 2.3 && dot(facing.xz, local.xz) < 0.0;
+		if ((room && deep) || inward) amount = 0.0;
+		bool floor_top = abs(local.x) < 0.95 && local.z > -2.1 && local.z < 2.2 && local.y > 0.6 && facing.y > 0.3;
+		bool firewall = abs(local.x) < 0.9 && local.z < -1.7 && local.y > 0.6 && facing.z > 0.3;
+		if (floor_top || firewall) amount = 0.0;
+	}
+	float a = smoothstep(1.0 - amount, 1.0 - amount + 0.28, n + 0.12) * step(0.001, dirt);
+	ALBEDO = mix(vec3(0.085, 0.058, 0.036), vec3(0.17, 0.12, 0.078), fine);
+	ROUGHNESS = 0.75;
+	SPECULAR = 0.3;
+	ALPHA = a * 0.96;
+}

@@ -1,0 +1,49 @@
+[gd_scene format=3]
+
+[ext_resource type="FusionReplicationConfig" path="res://items/item_sync.tres" id="sync"]
+[ext_resource type="Script" path="res://items/pickup_item.gd" id="1_item"]
+[ext_resource type="Script" path="res://interaction/interactable.gd" id="2_use"]
+
+[sub_resource type="BoxShape3D" id="Shape_can"]
+size = Vector3(0.35, 0.45, 0.2)
+
+[sub_resource type="BoxShape3D" id="Shape_use"]
+size = Vector3(0.45, 0.55, 0.3)
+
+[sub_resource type="StandardMaterial3D" id="Mat_red"]
+albedo_color = Color(0.7, 0.12, 0.08, 1)
+
+[sub_resource type="BoxMesh" id="Mesh_can"]
+material = SubResource("Mat_red")
+size = Vector3(0.35, 0.45, 0.2)
+
+[node name="Canister" type="RigidBody3D"]
+collision_layer = 16
+collision_mask = 17
+mass = 20.0
+script = ExtResource("1_item")
+display_name = "канистру"
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+shape = SubResource("Shape_can")
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = SubResource("Mesh_can")
+
+[node name="Use" type="Area3D" parent="."]
+script = ExtResource("2_use")
+target_path = NodePath("..")
+
+[node name="Shape" type="CollisionShape3D" parent="Use"]
+shape = SubResource("Shape_use")
+
+[node name="FusionSharedReplicator" type="FusionSharedReplicator" parent="."]
+owner_mode = 0
+replication_config = ExtResource("sync")
+root_replication_mode = 1
+root_interpolation_mode = 2
+root_teleport_threshold = 100000.0
+root_rotation_teleport_threshold = 100000.0
+root_forecast_gravity = false
+process_priority = -2147483647
+process_physics_priority = -2147483647

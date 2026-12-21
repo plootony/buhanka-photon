@@ -1,0 +1,62 @@
+extends Node3D
+## Главная сцена прототипа: меню, спавн своего персонажа, одна буханка и пара канистр на комнату.
+
+const PlayerScene := preload("res://player/player.tscn")
+const BusScene := preload("res://vehicle/bukhanka.tscn")
+const PartScene := preload("res://parts/car_part.tscn")
+const CanisterScene := preload("res://items/canister.tscn")
+const BarrelScene := preload("res://props/barrel.tscn")
+
+@onready var spawner: Node = $FusionSpawner
+@onready var menu: Control = $HUD/Menu
+@onready var room_edit: LineEdit = $HUD/Menu/Room
+@onready var nick_edit: LineEdit = $HUD/Menu/Nick
+@onready var bot_check: CheckBox = $HUD/Menu/Bot
+@onready var start_button: Button = $HUD/Menu/Start
+@onready var status_label: Label = $HUD/Menu/Status
+@onready var spawn_points: Node3D = $SpawnPoints
+@onready var bus_spawn: Marker3D = $BusSpawn
+
+
+func _ready() -> void:
+	# Порядок регистрации должен совпадать на всех клиентах.
+	spawner.add_spawnable_scene(PlayerScene)
+	spawner.add_spawnable_scene(BusScene)
+	spawner.add_spawnable_scene(CanisterScene)
+	spawner.add_spawnable_scene(PartScene)
+	spawner.add_spawnable_scene(BarrelScene)
+	start_button.pressed.connect(_on_start_pressed)
+	Net.session_started.connect(_on_session_started)
+	Net.session_failed.connect(_on_session_failed)
+
+
+func _on_start_pressed() -> void:
+	start_button.disabled = true
+	status_label.text = "Подключение..."
+	Net.start(room_edit.text, nick_edit.text)
+
+
+func _on_session_failed(reason: String) -> void:
+	start_button.disabled = false
+	status_label.text = "Ошибка: %s" % reason
+
+
+func _on_session_started() -> void:
+	menu.hide()
+	if bot_check.button_pressed:
+		add_child(DriveTestBot.new())
+	# Мир (машину и лут) создаёт первый игрок в комнате. Опоздавшие получат
+	# эти объекты из состояния комнаты автоматически.
+	if Net.is_master() and get_tree().get_nodes_in_group(&"vehicles").is_empty():
+		var bus: Node3D = spawner.spawn(BusScene)
+		bus.net_vid = Net.local_id() * 1000 + 1
+		bus.global_transform = bus_spawn.global_transform
+		for i in 3:
+			var item: Node3D = spawner.spawn(CanisterScene)
+			item.global_position = bus_spawn.global_position + Vector3(4.0, 0.5 + i * 0.6, -1.0 + i)
+		for at: Vector3 in ($ProvingGround as ProvingGround).barrel_points():
+			var barrel: Node3D = spawner.spawn(BarrelScene)
+			barrel.global_position = at
+	var player: Node3D = spawner.spawn(PlayerScene)
+	var idx := Net.local_id() % spawn_points.get_child_count()
+	player.global_position = (spawn_points.get_child(idx) as Node3D).global_position

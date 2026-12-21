@@ -1,0 +1,10 @@
+[gd_resource type="FusionReplicationConfig" format=3]
+
+[resource]
+property_count = 1
+properties/0/path = NodePath(".:net_ready")
+properties/0/max_array_capacity = 0
+properties/0/interface_tag = ""
+properties/0/interpolate = 0
+properties/0/element_type = 0
+properties/0/element_class_name = ""

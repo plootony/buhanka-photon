@@ -1,0 +1,62 @@
+[gd_scene format=3]
+
+[ext_resource type="FusionReplicationConfig" path="res://player/player_sync.tres" id="sync"]
+[ext_resource type="Script" path="res://player/player.gd" id="1_player"]
+[ext_resource type="PackedScene" path="res://player/mannequin.tscn" id="man"]
+[ext_resource type="Script" path="res://interaction/interactable.gd" id="2_use"]
+
+[sub_resource type="CapsuleShape3D" id="Shape_body"]
+radius = 0.3
+height = 1.75
+
+[node name="Player" type="CharacterBody3D"]
+collision_layer = 2
+collision_mask = 19
+script = ExtResource("1_player")
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.875, 0)
+shape = SubResource("Shape_body")
+
+[node name="Visual" type="Node3D" parent="."]
+
+[node name="Mannequin" parent="Visual" instance=ExtResource("man")]
+
+[node name="Head" type="Node3D" parent="Visual"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+
+[node name="Camera3D" type="Camera3D" parent="Visual/Head"]
+far = 300.0
+near = 0.05
+
+[node name="InteractRay" type="RayCast3D" parent="Visual/Head/Camera3D"]
+enabled = false
+target_position = Vector3(0, 0, -2.5)
+collision_mask = 8
+collide_with_areas = true
+collide_with_bodies = false
+
+[node name="Hand" type="Marker3D" parent="Visual/Head/Camera3D"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3, -0.3, -0.6)
+
+[node name="NameLabel" type="Label3D" parent="Visual"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.05, 0)
+billboard = 1
+font_size = 48
+text = "Игрок"
+
+[node name="PlayerUse" type="Area3D" parent="Visual"]
+script = ExtResource("2_use")
+action = &"player"
+target_path = NodePath("../..")
+
+[node name="Shape" type="CollisionShape3D" parent="Visual/PlayerUse"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.875, 0)
+shape = SubResource("Shape_body")
+
+[node name="FusionSharedReplicator" type="FusionSharedReplicator" parent="."]
+owner_mode = 1
+replication_config = ExtResource("sync")
+root_replication_mode = 0
+process_priority = -2147483647
+process_physics_priority = -2147483647
