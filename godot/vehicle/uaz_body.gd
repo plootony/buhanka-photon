@@ -11,6 +11,9 @@ extends RigidBody3D
 ## Оси: здесь машина смотрит в -Z, а узел буханки в DRIVE2LIVE — в +Z. Переводит frame():
 ## это трансформ машины в осях физики, в них же заданы _hub и ходовая (узел Chassis).
 
+## Состояние колеса: целое, спущено, покрышка уничтожена (едем на диске), колеса нет (барабан на земле)
+enum Tire { OK, FLAT, RIM, NONE }
+
 const FL := 0
 const FR := 1
 const RL := 2
@@ -48,6 +51,26 @@ const FRAME := Transform3D(Basis(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0,
 @export var slip_peak_lat := 0.12 ## То же для увода (тангенс угла)
 @export var relaxation := 0.32 ## Длина релаксации шины, м
 
+@export_group("Повреждённые колёса")
+@export var rim_radius := 0.205 ## Голый диск, м
+@export var drum_radius := 0.14 ## Тормозной барабан, м
+@export var flat_height := 0.13 ## На сколько спущенная шина проседает, пока диск не ляжет на резину, м
+@export var flat_stiffness := 14000.0 ## Её жёсткость до этого, Н/м
+@export var flat_grip := 0.6 ## Доля обычного сцепления
+@export var rim_grip := 0.42
+@export var drum_grip := 0.15
+@export var flat_rolling := 0.10 ## Добавка к сопротивлению качению, доля веса. Растёт с квадратом скорости
+@export var rim_rolling := 0.13
+@export var drum_scrape := 0.5 ## Барабан не катится, а скребёт: сила, доля веса. На грунте и траве больше
+@export var dig_speed := 1.7 ## На этой скорости барабан и балка моста без колеса пашут землю вдвое сильнее, м/с. Дальше — по квадрату
+@export var dig_max := 6.5 ## Во сколько раз самое большее: глубже своего размера они не зароются
+@export var rim_inertia := 1.2 ## Голый диск со ступицей, кг·м²
+@export var hub_inertia := 0.5 ## Пустая ступица с барабаном, кг·м²
+@export var steer_pull := 0.000035 ## Как сильно битое переднее колесо тянет руль в свою сторону, рад на Н разницы сопротивления
+@export var flat_life := 600.0 ## Сколько метров спущенная покрышка живёт на малом ходу. На скорости — в разы меньше
+@export var burst_load := 30000.0 ## Удар о кромку бревна или ступени, от которого шина лопается, Н
+@export var burst_speed := 5.0 ## и скорость, с которой это возможно, м/с: шагом через ступень шина цела
+
 @export_group("Двигатель и трансмиссия")
 @export var max_torque := 166.7 ## Н·м при 2000–2500 об/мин (УМЗ-451М, 75 л.с.)
 @export var drive_efficiency := 0.70 ## Доля мощности, что доходит до колёс: остальное съедают вентилятор, коробка и мосты
@@ -70,7 +93,8 @@ const FRAME := Transform3D(Basis(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0,
 @export var max_steer_deg := 28.0
 @export var steer_speed := 1.1 ## рад/с
 @export var steer_grip_share := 0.75 ## Какую долю сцепления руль тратит на поворот. Больше — резче, но легче лечь на бок
-@export var crawl_throttle := 0.5 ## Доля газа с зажатым Shift
+@export var cruise_throttle := 0.8 ## Доля газа без Shift. С зажатым Shift газ полный
+@export var crawl_throttle := 0.5 ## Доля газа с зажатым Ctrl
 @export var brake_torque_front := 1250.0
 @export var brake_torque_rear := 870.0
 @export var handbrake_torque := 3500.0
@@ -112,6 +136,8 @@ var _spin := PackedFloat32Array([0, 0, 0, 0])
 var _steer_angle := PackedFloat32Array([0, 0, 0, 0])
 var _shift_timer := 0.0
 var _shift_lock := 0.0
+var _clutch_out := false ## Сцепление выжато, пока падают обороты после включения 4×4 или блокировки
+var _last_links := -1 ## Что было включено тик назад: 1 — 4×4, 2 — блокировка
 var _parts := {}
 var _rest := {}
 var _hub_v := PackedFloat32Array([0, 0, 0, 0]) ## Вертикальная скорость колёс, м/с
@@ -119,6 +145,7 @@ var _last_reach := PackedFloat32Array([NAN, NAN, NAN, NAN])
 var _axle_push := PackedFloat32Array([0, 0]) ## Чем земля и грязь подпирают мост снизу, Н
 var _axle_side := PackedFloat32Array([0, 0]) ## Боковая сила шин на мосту, Н
 var _grip_now := 0.8
+var _front_drag := 0.0 ## Насколько правое переднее битое колесо тормозит сильнее левого, Н
 var _ray := PhysicsRayQueryParameters3D.new()
 var _bed := PackedFloat32Array([NAN, NAN, NAN, NAN]) ## Высота, на которой грязь держит низ колеса
 
@@ -182,12 +209,41 @@ func frame() -> Transform3D:
 
 
 ## Стоит ли колесо на месте. Без него машина опирается на барабан.
-func has_wheel(_i: int) -> bool:
-	return true
+func has_wheel(i: int) -> bool:
+	return tire_state(i) != Tire.NONE
+
+
+func _all_wheels() -> bool:
+	return has_wheel(FL) and has_wheel(FR) and has_wheel(RL) and has_wheel(RR)
+
+
+## Состояние колеса, одно из Tire. Переопределяет машина.
+func tire_state(_i: int) -> int:
+	return Tire.OK
+
+
+## Спущенная покрышка износилась на долю amount. Переопределяет машина.
+func _wear_tire(_i: int, _amount: float) -> void:
+	pass
+
+
+## Шина лопнула от удара. Переопределяет машина.
+func _burst_tire(_i: int) -> void:
+	pass
 
 
 func _radius(i: int) -> float:
-	return wheel_radius if has_wheel(i) else 0.14
+	match tire_state(i):
+		Tire.RIM: return rim_radius
+		Tire.NONE: return drum_radius
+	return wheel_radius
+
+
+func _inertia(i: int) -> float:
+	match tire_state(i):
+		Tire.RIM: return rim_inertia
+		Tire.NONE: return hub_inertia
+	return wheel_inertia
 
 
 func _part(n: String) -> Node3D:
@@ -206,9 +262,12 @@ func _simulate(dt: float) -> void:
 	speed = -frame().basis.z.dot(linear_velocity)
 	_read_controls(dt)
 	_update_gearbox(dt)
+	_watch_links()
 	var contacts := _solve_suspension(dt)
 	_solve_drive_and_tires(contacts, dt)
 	_solve_mud_drag(contacts, dt)
+	_solve_scrape(contacts, dt)
+	_damage_tires(contacts, dt)
 	_solve_axles(dt)
 	apply_central_force(-linear_velocity * linear_velocity.length() * 1.25)  # воздух
 
@@ -216,6 +275,8 @@ func _simulate(dt: float) -> void:
 ## Машина только что стала нашей: ход подвески и обороты колёс уже пришли по сети,
 ## остальное накопится за пару тиков.
 func _take_over() -> void:
+	_clutch_out = false
+	_last_links = -1
 	for i in 4:
 		_deflection[i] = Vector2.ZERO
 		_bed[i] = NAN
@@ -268,7 +329,10 @@ func _read_controls(dt: float) -> void:
 	var drift := atan2(b.x.dot(rear_v), maxf(speed, 3.0)) if speed > 3.0 else 0.0
 	var limit := minf(hold + maxf(drift * signf(turn), 0.0), deg_to_rad(max_steer_deg))
 	var rate := steer_speed * lerpf(1.0, 0.55, clampf(absf(speed) / 20.0, 0.0, 1.0))
-	steer = move_toward(steer, turn * limit, (rate if turn != 0.0 else rate * 1.4) * dt)
+	# Битое переднее колесо вырывает руль, водителю приходится подруливать
+	var pull := clampf(_front_drag * steer_pull, -0.07, 0.07) * clampf(speed / 1.5, -1.0, 1.0)
+	var aim := clampf(turn * limit + pull, -deg_to_rad(max_steer_deg), deg_to_rad(max_steer_deg))
+	steer = move_toward(steer, aim, (rate if turn != 0.0 else rate * 1.4) * dt)
 	_aim_wheels()
 
 
@@ -362,6 +426,18 @@ func _update_gearbox(dt: float) -> void:
 			_set_gear(gear - 1)
 
 
+## Без колеса мотор раскручивает пустую ступицу до отсечки. Включи в этот миг 4×4 или блокировку — и маховик
+## ударит в целые колёса, машина прыгнет без газа. Поэтому сцепление выжато, пока обороты не упадут к скорости.
+func _watch_links() -> void:
+	var links := int(four_wheel_drive) | int(diff_lock) << 1
+	var extra := engine_rpm - maxf(absf(speed) / wheel_radius * absf(total_ratio(gear)) * RAD_TO_RPM, idle_rpm)
+	if _last_links >= 0 and links & ~_last_links != 0 and not _all_wheels():
+		_clutch_out = true
+	if extra < 250.0:
+		_clutch_out = false
+	_last_links = links
+
+
 func total_ratio(g: int) -> float:
 	if g == 0:
 		return 0.0
@@ -393,6 +469,7 @@ class Contact:
 	var wall_side := 0.0 ## Высота стенки колеи сбоку, м
 	var terrain := true
 	var push := 0.0 ## Сопротивление грязи впереди, Н/м³
+	var give := 0.0 ## Насколько поверхность мягче дороги: в неё зарываются диск и барабан
 
 
 ## Мост — отдельная масса между землёй и кузовом: снизу шины, сверху рессоры.
@@ -412,6 +489,8 @@ func _solve_suspension(dt: float) -> Array:
 		var c := _mud_contact(i, _cast_wheel(i, space, xf), xf, dt)
 		contacts[i] = c
 		reach[i] = -10.0 if c == null else c.load  # load временно хранит ход
+		if c != null:
+			reach[i] += _damaged_contact(i, c)
 		if c != null and not is_nan(_last_reach[i]):
 			ground_v[i] = clampf((reach[i] - _last_reach[i]) / dt + body_v[i], -3.0, 3.0)
 		_last_reach[i] = NAN if c == null else reach[i]
@@ -446,8 +525,8 @@ func _solve_suspension(dt: float) -> Array:
 			var vd := (vr - vl) * 0.5 * lever
 			var fl := _spring_force(a, _static_load[l], k, mid - dif, vm - vd) - dif * 2.0 * bar
 			var fr := _spring_force(a, _static_load[r], k, mid + dif, vm + vd) + dif * 2.0 * bar
-			var nl := _tire_load(reach[l] + (ground_v[l] - body_v[l]) * time - travel[l], ground_v[l] - _hub_v[l])
-			var nr := _tire_load(reach[r] + (ground_v[r] - body_v[r]) * time - travel[r], ground_v[r] - _hub_v[r])
+			var nl := _tire_load(l, reach[l] + (ground_v[l] - body_v[l]) * time - travel[l], ground_v[l] - _hub_v[l])
+			var nr := _tire_load(r, reach[r] + (ground_v[r] - body_v[r]) * time - travel[r], ground_v[r] - _hub_v[r])
 			_hub_v[l] += (nl * cos_l + ext_l - fl * (1.0 + lever) * 0.5 - fr * (1.0 - lever) * 0.5) / unsprung_mass * h
 			_hub_v[r] += (nr * cos_r + ext_r - fr * (1.0 + lever) * 0.5 - fl * (1.0 - lever) * 0.5) / unsprung_mass * h
 			travel[l] = clampf(travel[l] + (_hub_v[l] - body_v[l]) * h, -droop - 0.05, bump + 0.05)
@@ -495,10 +574,76 @@ func _spring_force(a: int, preload_n: float, k: float, t: float, v: float) -> fl
 	return f
 
 
-func _tire_load(squash: float, rate: float) -> float:
+func _tire_load(i: int, squash: float, rate: float) -> float:
 	if squash <= 0.0:
 		return 0.0
+	if tire_state(i) == Tire.FLAT:
+		# Без воздуха держат только боковины, потом диск ложится на резину
+		var hard := maxf(squash - flat_height, 0.0)
+		var soft := flat_stiffness * minf(squash, flat_height) + 500.0 * rate
+		return clampf(soft + (tire_stiffness * hard + tire_damping * rate if hard > 0.0 else 0.0), 0.0, 38000.0)
 	return clampf(tire_stiffness * squash + tire_damping * rate, 0.0, 38000.0)
+
+
+## Сцепление и качение повреждённого колеса. Возвращает добавку к ходу: тряска на диске и вихляние спущенной шины.
+func _damaged_contact(i: int, c: Contact) -> float:
+	var state := tire_state(i)
+	if state == Tire.OK:
+		return 0.0
+	c.give = clampf((c.rolling - 0.02) / 0.03, 0.0, 1.0)
+	var v := absf(speed)
+	match state:
+		Tire.FLAT:
+			c.grip *= flat_grip
+			c.rolling += flat_rolling * (1.0 + (v / 8.0) ** 2)
+			c.soft *= 1.8
+			return 0.004 * sin(_spin[i]) * minf(v, 1.0)
+		Tire.RIM:
+			c.grip *= rim_grip
+			c.rolling += (rim_rolling + 0.18 * c.give) * (1.0 + (v / 9.0) ** 2)
+			return 0.0025 * sin(_spin[i] * 5.0) * minf(v, 1.0)
+	c.grip *= drum_grip
+	return 0.0
+
+
+## Барабан без колеса волочится по земле: на ходу зарывается сильнее.
+func _solve_scrape(contacts: Array, dt: float) -> void:
+	var drag := 0.0
+	for i in 4:
+		var c: Contact = contacts[i]
+		if c == null or tire_state(i) != Tire.NONE:
+			continue
+		var v := c.forward * c.v_long + c.side * c.v_lat
+		var force := c.load * drum_scrape * (1.0 + 0.8 * c.give) * _dig(v.length())
+		apply_force(-v.normalized() * _resist(force, v.length(), mass * 0.25, dt), c.point - global_position)
+		if i < 2:
+			drag += force if i == FR else -force
+	for i in 2:
+		var c: Contact = contacts[i]
+		if c != null and tire_state(i) in [Tire.FLAT, Tire.RIM]:
+			drag += c.rolling * c.load * (1.0 if i == FR else -1.0)
+	_front_drag = lerpf(_front_drag, drag, 1.0 - exp(-6.0 * dt))
+
+
+## Во сколько раз сильнее упирается железо, которое пашет землю: отброшенный грунт уносит энергию
+## как квадрат скорости.
+func _dig(v: float) -> float:
+	return minf(1.0 + (v / dig_speed) ** 2, dig_max)
+
+
+## Удар о кромку пробивает шину, езда на спущенной её стирает.
+func _damage_tires(contacts: Array, dt: float) -> void:
+	for i in 4:
+		var c: Contact = contacts[i]
+		if c == null:
+			continue
+		match tire_state(i):
+			Tire.OK:
+				if not c.terrain and c.load > burst_load and absf(c.v_long) > burst_speed:
+					_burst_tire(i)
+			Tire.FLAT:
+				var run := absf(c.v_long) * (1.0 + (c.v_long / 6.0) ** 2) + maxf(absf(slip_speed[i]) - 0.5, 0.0) * 4.0
+				_wear_tire(i, run * dt / flat_life)
 
 
 ## Веер лучей повторяет нижнюю дугу колеса, поэтому оно накатывает на кочку, а не проваливается.
@@ -509,10 +654,13 @@ func _cast_wheel(i: int, space: PhysicsDirectSpaceState3D, xf: Transform3D) -> C
 	var best: Contact = null
 	var hub := _hub[i] + Vector3.UP * (travel_bump[i >> 1] + START)
 	var steer_basis := Basis(Vector3.UP, -_steer_angle[i])
+	# Без одного колеса машина стоит на трёх точках, и вывешенное висит на ограничителе чуть ниже полного хода.
+	# Луч достаёт и туда, иначе колесо то теряет землю, то бьёт по ней, и машина дрожит на месте
+	var hang := 0.0 if _all_wheels() else 0.05
 	for a in RAY_ANGLES:
 		var sa := sin(deg_to_rad(a))
 		var ca := cos(deg_to_rad(a))
-		var reach := START + travel_bump[i >> 1] + travel_droop[i >> 1] + radius * ca
+		var reach := START + travel_bump[i >> 1] + travel_droop[i >> 1] + hang + radius * ca
 		for row in RAY_ROWS:
 			var from := hub + steer_basis * Vector3(row, 0.0, -radius * sa)
 			_ray.from = xf * from
@@ -664,7 +812,10 @@ func _solve_axles(dt: float) -> void:
 			var n: Vector3 = hit.normal
 			var f := clampf(axle_stiffness * p.distance_to(hit.position) - axle_v * 7000.0, 0.0, 25000.0)
 			var t := v - n * v.dot(n)
-			var drag := t.normalized() * _resist(f * 0.45, t.length(), mass * 0.5, dt)
+			# Без колеса балка не просто задевает кочку, а лежит на земле и пашет её
+			var bare := not (has_wheel(l) and has_wheel(l + 1))
+			var rub := f * (drum_scrape * _dig(t.length()) if bare else 0.45)
+			var drag := t.normalized() * _resist(rub, t.length(), mass * 0.5, dt)
 			apply_force(-drag, hit.position - global_position)
 			axle_load[a] += f
 
@@ -698,16 +849,25 @@ func _solve_axles(dt: float) -> void:
 
 func _solve_drive_and_tires(contacts: Array, dt: float) -> void:
 	var h := dt / SUBSTEPS
-	var ratio := total_ratio(gear) if _shift_timer <= 0.0 else 0.0
+	var linked := _shift_timer <= 0.0 and not _clutch_out
+	var ratio := total_ratio(gear) if linked else 0.0
 	var we := engine_rpm / RAD_TO_RPM
 	var sum: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
-	var gas := throttle if _shift_timer <= 0.0 and engine_on else 0.0
+	var gas := throttle if linked and engine_on else 0.0
 	# Заглушенный мотор отсоединён от колёс
 	if not engine_on:
 		ratio = 0.0
 	var idle := idle_rpm
 	var rpm_cap := lerpf(1200.0, max_rpm + 900.0, gas ** 1.1)
 	var clutch_from := 750.0 + 550.0 * gas  # с газом сцепление схватывает на более высоких оборотах
+	var inertias := PackedFloat64Array([_inertia(FL), _inertia(FR), _inertia(RL), _inertia(RR)])
+	# Податливость: на сколько импульс на мосту раскручивает его колёса (x — левое, y — правое) и редуктор
+	var give_f := _axle_give(inertias[FL], inertias[FR], four_wheel_drive)
+	var give_r := _axle_give(inertias[RL], inertias[RR], true)
+	var mean_f := (give_f.x + give_f.y) * 0.5
+	var mean_r := (give_r.x + give_r.y) * 0.5
+	# Какая доля импульса уходит на задний мост: на 4×4 мосты связаны жёстко, лёгкому достаётся меньше
+	var to_rear := mean_f / (mean_f + mean_r) if four_wheel_drive else 1.0
 
 	for _s in SUBSTEPS:
 		# Шины
@@ -719,8 +879,8 @@ func _solve_drive_and_tires(contacts: Array, dt: float) -> void:
 				continue
 			var f := _tire_force(i, c, h)
 			sum[i] += f
-			omega[i] -= f.x * _radius(i) / wheel_inertia * h
-			_brake_wheel(i, c.rolling * c.load * _radius(i), h)
+			omega[i] -= f.x * _radius(i) / inertias[i] * h
+			_brake_wheel(i, c.rolling * c.load * _radius(i), inertias[i], h)
 
 		# Двигатель
 		var rpm := we * RAD_TO_RPM
@@ -736,36 +896,31 @@ func _solve_drive_and_tires(contacts: Array, dt: float) -> void:
 
 		# Сцепление: импульс выравнивает обороты, но не больше, чем диск может передать
 		if ratio != 0.0:
-			var driven := 4.0 if four_wheel_drive else 2.0
 			var shaft := (omega[RL] + omega[RR]) * 0.5
 			if four_wheel_drive:
-				shaft = (shaft * 2.0 + omega[FL] + omega[FR]) * 0.25
+				shaft = shaft * to_rear + (omega[FL] + omega[FR]) * 0.5 * (1.0 - to_rear)
 			var grab := clampf((we * RAD_TO_RPM - clutch_from) / 750.0, 0.0, 1.0) * clutch_torque * h
-			var inv := 1.0 / engine_inertia + ratio * ratio / (driven * wheel_inertia)
+			var inv := 1.0 / engine_inertia + ratio * ratio * mean_r * to_rear
 			var j := clampf((we - shaft * ratio) / inv, -grab, grab)
 			we -= j / engine_inertia
-			var dw := j * ratio / (driven * wheel_inertia)
-			omega[RL] += dw
-			omega[RR] += dw
+			_push_axle(RL, give_r, j * ratio * to_rear)
 			if four_wheel_drive:
-				omega[FL] += dw
-				omega[FR] += dw
+				_push_axle(FL, give_f, j * ratio * (1.0 - to_rear))
 
 		# Дифференциалы: открытый почти не выравнивает колёса, блокированный — жёстко
-		_couple_axle(RL, RR, h, true)
-		_couple_axle(FL, FR, h, four_wheel_drive)
+		_couple_axle(RL, RR, inertias, h, true)
+		_couple_axle(FL, FR, inertias, h, four_wheel_drive)
 		if four_wheel_drive:  # межосевого дифференциала у УАЗа нет: мосты связаны жёстко
-			var d := (omega[RL] + omega[RR] - omega[FL] - omega[FR]) * 0.25
-			omega[RL] -= d
-			omega[RR] -= d
-			omega[FL] += d
-			omega[FR] += d
+			var d := (omega[RL] + omega[RR] - omega[FL] - omega[FR]) * 0.5
+			var j := d / (mean_f + mean_r)
+			_push_axle(RL, give_r, -j)
+			_push_axle(FL, give_f, j)
 
 		for i in 4:
 			var tb := brake * (brake_torque_front if i < 2 else brake_torque_rear)
 			if i >= 2:
 				tb += handbrake * handbrake_torque
-			_brake_wheel(i, tb, h)
+			_brake_wheel(i, tb, inertias[i], h)
 
 	engine_rpm = we * RAD_TO_RPM
 	_axle_side[0] = 0.0
@@ -805,17 +960,32 @@ func _tire_force(i: int, c: Contact, h: float) -> Vector2:
 	return f.limit_length(limit)
 
 
-func _brake_wheel(i: int, torque: float, h: float) -> void:
-	omega[i] = move_toward(omega[i], 0.0, torque / wheel_inertia * h)
+func _brake_wheel(i: int, torque: float, inertia_i: float, h: float) -> void:
+	omega[i] = move_toward(omega[i], 0.0, torque / inertia_i * h)
 
 
-func _couple_axle(a: int, b: int, h: float, driven: bool) -> void:
-	var d := (omega[a] - omega[b]) * 0.5
+## Прибавка оборотов левого и правого колеса от единичного импульса на редукторе. Открытый дифференциал
+## делит момент поровну, и лёгкая ступица раскручивается сильнее; блокированный крутит оба как одно целое.
+func _axle_give(left: float, right: float, driven: bool) -> Vector2:
+	if diff_lock and driven:
+		return Vector2.ONE / (left + right)
+	return Vector2(0.5 / left, 0.5 / right)
+
+
+func _push_axle(l: int, give: Vector2, impulse: float) -> void:
+	omega[l] += give.x * impulse
+	omega[l + 1] += give.y * impulse
+
+
+## Выравнивает обороты колёс моста. Момент импульса сохраняется: лёгкое подстраивается под тяжёлое.
+func _couple_axle(a: int, b: int, inertias: PackedFloat64Array, h: float, driven: bool) -> void:
+	var d := omega[a] - omega[b]
 	if not (diff_lock and driven):
-		var m := open_diff_friction / wheel_inertia * h if driven else 0.0
+		var m := open_diff_friction * h * (1.0 / inertias[a] + 1.0 / inertias[b]) if driven else 0.0
 		d = clampf(d, -m, m)
-	omega[a] -= d
-	omega[b] += d
+	var share := inertias[b] / (inertias[a] + inertias[b])
+	omega[a] -= d * share
+	omega[b] += d * (1.0 - share)
 
 
 # --- картинка -------------------------------------------------------------

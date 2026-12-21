@@ -1,7 +1,7 @@
 [gd_resource type="FusionReplicationConfig" format=3]
 
 [resource]
-property_count = 5
+property_count = 6
 properties/0/path = NodePath(".:net_holder_id")
 properties/0/max_array_capacity = 0
 properties/0/interface_tag = ""
@@ -32,3 +32,9 @@ properties/4/interface_tag = ""
 properties/4/interpolate = 0
 properties/4/element_type = 0
 properties/4/element_class_name = ""
+properties/5/path = NodePath(".:net_tire")
+properties/5/max_array_capacity = 0
+properties/5/interface_tag = ""
+properties/5/interpolate = 0
+properties/5/element_type = 0
+properties/5/element_class_name = ""

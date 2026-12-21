@@ -17,7 +17,7 @@ const CONFIGS := {
 	],
 	"res://vehicle/bukhanka_sync.tres": [
 		["net_vid", NONE, 0], ["net_steer", NONE, 0], ["net_throttle", NONE, 0], ["net_brake", NONE, 0],
-		["net_seats", NONE, 8], ["net_doors", NONE, 0], ["net_parts", NONE, 0],
+		["net_seats", NONE, 8], ["net_doors", NONE, 0], ["net_parts", NONE, 0], ["net_tires", NONE, 0],
 		["net_travel", NONE, 0], ["net_omega", NONE, 0], ["net_drive", NONE, 0], ["net_dirt", NONE, 0],
 	],
 	"res://items/item_sync.tres": [
@@ -27,7 +27,7 @@ const CONFIGS := {
 	"res://props/barrel_sync.tres": [["net_ready", NONE, 0]],
 	"res://parts/part_sync.tres": [
 		["net_holder_id", NONE, 0], ["net_vehicle_id", NONE, 0],
-		["net_local_pos", NONE, 0], ["net_local_rot", NONE, 0], ["net_part", NONE, 0],
+		["net_local_pos", NONE, 0], ["net_local_rot", NONE, 0], ["net_part", NONE, 0], ["net_tire", NONE, 0],
 	],
 }
 

@@ -22,6 +22,8 @@ extends CharacterBody3D
 @export var salon_body_height := 1.1
 @export var salon_head_height := 0.98
 
+const ActionHold := preload("res://interaction/action_hold.gd")
+const KEYS: Array[StringName] = [ActionHold.USE, ActionHold.HANDS, ActionHold.EXTRA, ActionHold.DROP, &"respawn", &"reset_mud"]
 const HEAVY_KG := 60.0 ## Тяжелее — идём медленно
 
 @onready var sync: Node = $FusionSharedReplicator
@@ -71,9 +73,10 @@ var _focus: Interactable = null
 var _pending_bus: Bukhanka = null
 var _pending_seat := -1
 var _pending_timer := 0.0
-var _grab_bus: Bukhanka = null  ## с какой машины только что сняли деталь, чтобы взять её сразу в руки
-var _grab_part := -1
-var _grab_timer := 0.0
+var _hold := ActionHold.new()
+var _actions := []          ## что можно сделать прямо сейчас, не больше одного действия на клавишу
+var _mouse_grabbed := false
+var _focus_time := 0        ## когда окно получило фокус, мс
 var _install_timer := 0.0   ## ждём, пока владелец машины подтвердит установку детали
 
 
@@ -98,7 +101,7 @@ func _on_spawned() -> void:
 		ray.enabled = true
 		name_label.visible = false
 		mannequin.visible = false  # себя изнутри не видим
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		_grab_mouse(true)
 	name_label.text = net_nickname
 	_apply_layers()
 
@@ -106,20 +109,37 @@ func _on_spawned() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _is_local:
 		return
-	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if event.is_action_pressed(&"hands"):
+		if not _mouse_grabbed:
+			_grab_mouse(true)
+			return  # этот щелчок только вернул мышь в игру
+		if Time.get_ticks_msec() - _focus_time < 250:
+			return  # а этот — окно
+	if event is InputEventMouseMotion and _mouse_grabbed:
 		net_yaw = wrapf(net_yaw - event.relative.x * mouse_sensitivity, -PI, PI)
 		net_pitch = clampf(net_pitch - event.relative.y * mouse_sensitivity, -1.4, 1.4)
 	elif event.is_action_pressed(&"ui_cancel"):
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
-	elif event.is_action_pressed(&"interact"):
-		_use(false)
-	elif event.is_action_pressed(&"interact_alt"):
-		_use(true)
-	elif event.is_action_pressed(&"detach"):
-		if _focus and (net_seat < 0 or cab_focus() != &""):
-			var t := _focus.get_target()
-			if t and t.has_method("detach"):
-				t.detach(self, _focus)
+		_grab_mouse(not _mouse_grabbed)
+	else:
+		for key in KEYS:
+			if event.is_action_pressed(key):
+				_perform(_hold.press(key, _actions, _spot()))
+			elif event.is_action_released(key):
+				_perform(_hold.release(key, _actions))
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_hold.cancel()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		_focus_time = Time.get_ticks_msec()
+
+
+## Свой признак, а не Input.mouse_mode: без окна (--headless) режим мыши не меняется.
+func _grab_mouse(on: bool) -> void:
+	_mouse_grabbed = on
+	_hold.cancel()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if on else Input.MOUSE_MODE_VISIBLE
 
 
 func _physics_process(delta: float) -> void:
@@ -149,17 +169,6 @@ func is_in_vehicle(bus: Node = null) -> bool:
 
 func player_id() -> int:
 	return sync.get_owner_id()
-
-
-## Что из моторного отсека под взглядом у сидящего в кабине: &"hood", &"unit" или пусто.
-## Только на стоящей машине: на ходу F и E у водителя значат другое.
-func cab_focus() -> StringName:
-	var bus := vehicle()
-	if bus == null or not Bukhanka.CAB_SEAT_EXIT_DOOR.has(net_seat) or absf(bus.speed) > 1.0:
-		return &""
-	if _focus == null or _focus.get_target() != bus or _focus.action not in [&"hood", &"unit"]:
-		return &""
-	return _focus.action
 
 
 func is_holding() -> bool:
@@ -224,36 +233,13 @@ func install_held(bus: Bukhanka, slot: int) -> void:
 	if _install_timer > 0.0:
 		return
 	_install_timer = 2.0
-	bus.request_attach(slot, net_held.net_part, player_id())
+	bus.request_attach(slot, net_held.net_part, net_held.net_tire, player_id())
 
 
-## Взять снятую деталь сразу в руки, как только она появится. Если руки заняты, она останется лежать.
-func grab_detached(bus: Bukhanka, part: int) -> void:
-	if net_held == null:
-		_grab_bus = bus
-		_grab_part = part
-		_grab_timer = 2.0
-
-
-func _grab_tick(delta: float) -> void:
-	if _grab_timer <= 0.0:
-		return
-	_grab_timer -= delta
-	if not is_instance_valid(_grab_bus) or net_held != null:
-		_grab_timer = 0.0
-		return
-	for item in get_tree().get_nodes_in_group(&"items"):
-		if item is CarPart and item.net_part == _grab_part and not is_instance_valid(item.net_holder) \
-				and item.global_position.distance_to(_grab_bus.global_position) < 4.0:
-			_grab_timer = 0.0
-			item.interact(self, null, false)
-			return
-
-
-func on_attach_result(ok: bool) -> void:
+func on_attach_result(why: String) -> void:
 	_install_timer = 0.0
-	if not ok:
-		_hud_toast("Место уже занято")
+	if why != "":
+		_hud_toast(why)
 	elif net_held is CarPart:
 		var item := net_held
 		net_held = null
@@ -262,14 +248,15 @@ func on_attach_result(ok: bool) -> void:
 
 # ---------------------------------------------------------------- Взаимодействие игрок-игрок
 
-func get_prompt_for(player: Node, _it: Interactable) -> String:
+func get_actions(player: Node, it: Interactable) -> Array:
+	var out := [ActionHold.make(&"pat", ActionHold.EXTRA, "похлопать по плечу", 0.0, "", it)]
 	if player.net_held != null:
-		return "E — передать %s,  R — похлопать по плечу" % [player.net_held.display_name]
-	return "R — похлопать по плечу"
+		out.append(ActionHold.make(&"give", ActionHold.USE, "передать %s" % player.net_held.display_name, 0.0, "У игрока заняты руки" if is_holding() else "", it))
+	return out
 
 
-func interact(player: Node, _it: Interactable, alt: bool) -> void:
-	if not alt and player.net_held != null and not is_holding():
+func perform(player: Node, _it: Interactable, id: StringName) -> void:
+	if id == &"give":
 		player.net_held.give_to(self)
 		player.net_held = null
 	else:
@@ -287,7 +274,6 @@ func rpc_tap_shoulder(from_name: String) -> void:
 func _local_tick(delta: float) -> void:
 	var bus := vehicle()
 	_install_timer = maxf(_install_timer - delta, 0.0)
-	_grab_tick(delta)
 	_resolve_pending_seat(delta)
 	_check_seat_still_mine()
 	if net_seat >= 0 and bus:
@@ -302,7 +288,9 @@ func _local_tick(delta: float) -> void:
 			net_local_pos = bus.interior_to_local(global_position)
 		else:
 			net_world_pos = global_position
-	_update_focus()
+	_update_actions()
+	_perform(_hold.tick(delta, _actions, _spot()))
+	_show_actions()
 
 
 func _walk(delta: float) -> void:
@@ -363,39 +351,58 @@ func _check_seat_still_mine() -> void:
 		_apply_layers()
 
 
-func _use(alt: bool) -> void:
+## Что можно сделать прямо сейчас: с тем, на что смотрю, с тем, что в руках, и с места, где сижу.
+func _update_actions() -> void:
+	_focus = (ray.get_collider() if ray.is_colliding() else null) as Interactable
+	_actions = []
 	if _install_timer > 0.0:
 		return  # деталь как раз ставится, не даём её бросить или передать
-	# С места в кабине E ставит агрегат из рук, во всех других случаях встаём.
-	if net_seat >= 0 and not alt and not _can_install_seated():
+	var bus := vehicle()
+	var all := []
+	# Сидя дотягиваемся только до своей машины.
+	if _focus and (net_seat < 0 or _focus.get_target() == bus):
+		all = _focus.get_actions(self)
+	if net_seat >= 0:
+		all.append(ActionHold.make(&"stand", ActionHold.USE, "выйти" if Bukhanka.CAB_SEAT_EXIT_DOOR.has(net_seat) else "встать", ActionHold.TIME.seat))
+	if net_seat == 0:
+		all.append_array(bus.driver_actions())
+	if net_held != null:
+		all.append(ActionHold.make(&"drop", ActionHold.DROP, "положить %s" % net_held.display_name))
+	_actions = ActionHold.resolve(all)
+
+
+func _perform(a: Dictionary) -> void:
+	if a.is_empty():
+		return
+	if a.blocked != "":
+		_hud_toast(a.blocked)
+	elif a.target != null:
+		(a.target as Interactable).perform(self, a.id)
+	elif a.id == &"stand":
 		stand_up()
-		return
-	if net_held != null and _focus == null and not alt:
+	elif a.id == &"drop":
 		net_held.drop(self)
-		return
-	if _focus:
-		_focus.interact(self, alt)
+	else:
+		vehicle().perform_driver(a.id)
 
 
-func _can_install_seated() -> bool:
-	return cab_focus() != &"" and vehicle().slot_free_for(self, _focus)
+## Место игрока для проверки «отошёл»: в машине — относительно неё.
+func _spot() -> Vector3:
+	return Vector3.ZERO if net_seat >= 0 else net_local_pos if vehicle() else global_position
 
 
-func _update_focus() -> void:
-	var hit := ray.get_collider() if ray.is_colliding() else null
-	_focus = hit as Interactable
-	var text := ""
-	if cab_focus() != &"":
-		text = _focus.get_prompt(self)
-		if not _can_install_seated():
-			text += "\nE — выйти"
-	elif net_seat >= 0:
-		text = "E — встать" if net_seat != 0 else "%s\nF — полный привод, G — пониженная, H — блокировка, T — поставить на колёса, E — выйти" % vehicle().dash_text()
-	elif _focus:
-		text = _focus.get_prompt(self)
-	elif net_held != null:
-		text = "E — положить %s" % net_held.display_name
-	_hud_prompt(text)
+func _show_actions() -> void:
+	var lines: Array[String] = []
+	if net_seat == 0:
+		lines.append(vehicle().dash_text())
+	for a: Dictionary in _actions:
+		var line: String = a.text if a.key == &"" else a.blocked if a.blocked != "" else "[%s%s]  %s" % [Net.key_name(a.key), ", удерживать" if a.hold > 0.0 else "", a.text]
+		if a.text != "" and line not in lines:
+			lines.append(line)
+	if net_seat == 0:
+		lines.append("[%s] полный привод   [%s] пониженная   [%s] блокировка   [%s, %s, удерживать] на колёса, убрать грязь"
+				% [&"toggle_4wd", &"toggle_low", &"toggle_lock", &"respawn", &"reset_mud"].map(Net.key_name))
+	_hud_actions("\n".join(lines), _hold.progress())
 
 
 # ---------------------------------------------------------------- Чужой игрок
@@ -492,10 +499,10 @@ static func _yaw_of(b: Basis) -> float:
 	return atan2(-f.x, -f.z)
 
 
-func _hud_prompt(text: String) -> void:
+func _hud_actions(text: String, progress: float) -> void:
 	var hud := get_tree().get_first_node_in_group(&"hud")
 	if hud:
-		hud.set_prompt(text)
+		hud.set_actions(text, progress)
 
 
 func _hud_toast(text: String) -> void:

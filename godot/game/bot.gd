@@ -74,6 +74,8 @@ func _drive(delta: float) -> void:
 		if player.net_seat != 0 and player._pending_bus == null:
 			player.request_seat(bus, 0)
 		return
+	if not bus.engine_on:
+		bus.request_engine(true)
 	if _time < 6.0:  # ждём, пока пассажиры сядут
 		return
 	var lane := 58.5 if _lap % 2 == 0 else 66.0

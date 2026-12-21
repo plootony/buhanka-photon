@@ -1,12 +1,14 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_back;
 // Слой грязи поверх готовых материалов модели. dirt: 0 чисто, 1 по самые окна.
+#include "res://vehicle/tire.gdshaderinc"
 uniform float dirt : hint_range(0.0, 1.0) = 0.0;
 uniform bool by_height = false;
 uniform float cab_half = 0.8; // полуширина салона, куда грязь не попадает
 uniform mat4 to_car = mat4(1.0); // из координат детали в оси машины
 varying vec3 local;
 varying vec3 facing;
+varying float radius;
 
 float hash(vec3 p) {
 	uvec3 q = uvec3(ivec3(p) + 4096) * uvec3(1597334677u, 3812015801u, 2798796415u);
@@ -21,9 +23,10 @@ float noise(vec3 p) {
 		mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
 
-void vertex() { local = (to_car * vec4(VERTEX, 1.0)).xyz; facing = mat3(to_car) * NORMAL; }
+void vertex() { local = (to_car * vec4(VERTEX, 1.0)).xyz; facing = mat3(to_car) * NORMAL; radius = length(VERTEX.yz); if (!by_height) VERTEX = squash(VERTEX); }
 
 void fragment() {
+	if (!by_height && radius > cut) discard;
 	float big = noise(local * 4.0) * 0.6 + noise(local * 11.0) * 0.4;
 	float fine = noise(local * 45.0) * 0.6 + noise(local * 110.0) * 0.4;
 	float n = big * 0.55 + fine * 0.45;

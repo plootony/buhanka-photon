@@ -1,7 +1,7 @@
 [gd_resource type="FusionReplicationConfig" format=3]
 
 [resource]
-property_count = 11
+property_count = 12
 properties/0/path = NodePath(".:net_vid")
 properties/0/max_array_capacity = 0
 properties/0/interface_tag = ""
@@ -44,27 +44,33 @@ properties/6/interface_tag = ""
 properties/6/interpolate = 0
 properties/6/element_type = 0
 properties/6/element_class_name = ""
-properties/7/path = NodePath(".:net_travel")
+properties/7/path = NodePath(".:net_tires")
 properties/7/max_array_capacity = 0
 properties/7/interface_tag = ""
 properties/7/interpolate = 0
 properties/7/element_type = 0
 properties/7/element_class_name = ""
-properties/8/path = NodePath(".:net_omega")
+properties/8/path = NodePath(".:net_travel")
 properties/8/max_array_capacity = 0
 properties/8/interface_tag = ""
 properties/8/interpolate = 0
 properties/8/element_type = 0
 properties/8/element_class_name = ""
-properties/9/path = NodePath(".:net_drive")
+properties/9/path = NodePath(".:net_omega")
 properties/9/max_array_capacity = 0
 properties/9/interface_tag = ""
 properties/9/interpolate = 0
 properties/9/element_type = 0
 properties/9/element_class_name = ""
-properties/10/path = NodePath(".:net_dirt")
+properties/10/path = NodePath(".:net_drive")
 properties/10/max_array_capacity = 0
 properties/10/interface_tag = ""
 properties/10/interpolate = 0
 properties/10/element_type = 0
 properties/10/element_class_name = ""
+properties/11/path = NodePath(".:net_dirt")
+properties/11/max_array_capacity = 0
+properties/11/interface_tag = ""
+properties/11/interpolate = 0
+properties/11/element_type = 0
+properties/11/element_class_name = ""

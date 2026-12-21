@@ -1,7 +1,7 @@
 class_name CarPart
 extends PickupItem
 ## Снятая с машины деталь (колесо, дверь, агрегат или кожух мотора). Носится, бросается и передаётся как любой предмет,
-## а на пустое место машины ставится по E. Вид и коллизия зависят от net_part.
+## а на пустое место машины ставится удержанием ЛКМ. Вид и коллизия зависят от net_part.
 
 const WHEEL_MESH := preload("res://vehicle/model/wheel.res")
 const DOOR_MESHES: Array[Mesh] = [
@@ -30,6 +30,15 @@ var net_part := -1:
 			_build()
 
 
+## Покрышка снятого колеса, тот же байт, что в Bukhanka.net_tires.
+var net_tire := 0:
+	set(v):
+		if net_tire == v:
+			return
+		net_tire = v
+		if is_node_ready():
+			_build()
+
 var _light_mesh: Mesh  ## по ней размеры, даже если показана полная модель
 
 
@@ -45,12 +54,15 @@ func _build() -> void:
 	var unit := net_part - Bukhanka.Part.ENGINE if Bukhanka.is_unit(net_part) else -1
 	var cover := net_part == Bukhanka.Part.COVER
 	var mesh: Mesh = COVER_MESH if cover else WHEEL_MESH if wheel else UNIT_MESHES[unit] if unit >= 0 else DOOR_MESHES[net_part - Bukhanka.Part.DOOR_0]
+	var tire := net_tire & 3 if wheel else 0
 	var box := mesh.get_aabb()
 	var center := box.get_center()
-	display_name = "кожух мотора" if cover else "колесо" if wheel else Bukhanka.UNITS[unit][0] if unit >= 0 else "дверь"
-	mass = Bukhanka.COVER_MASS if cover else 37.0 if wheel else Bukhanka.UNITS[unit][2] if unit >= 0 else 25.0
+	display_name = "кожух мотора" if cover else ["колесо", "спущенное колесо", "диск без покрышки"][tire] if wheel else Bukhanka.UNITS[unit][0] if unit >= 0 else "дверь"
+	mass = Bukhanka.COVER_MASS if cover else (20.0 if tire == UazBody.Tire.RIM else 37.0) if wheel else Bukhanka.UNITS[unit][2] if unit >= 0 else 25.0
 	_light_mesh = mesh
 	($Mesh as MeshInstance3D).mesh = Gfx.mesh(mesh)
+	if wheel:
+		TireLook.apply($Mesh, tire)
 	if net_part == Bukhanka.Part.ENGINE:
 		var fan := MeshInstance3D.new()  # на машине вентилятор крутится, поэтому он отдельной моделью
 		fan.mesh = Gfx.mesh(FAN_MESH)
@@ -60,7 +72,7 @@ func _build() -> void:
 	var turn := Basis.IDENTITY
 	if wheel:
 		var cyl := CylinderShape3D.new()
-		cyl.radius = 0.4
+		cyl.radius = 0.21 if tire == UazBody.Tire.RIM else 0.4
 		cyl.height = 0.28
 		solid = cyl
 		turn = Basis(Vector3.BACK, PI / 2)  # ось колеса — X

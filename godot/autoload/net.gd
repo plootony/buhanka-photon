@@ -87,29 +87,48 @@ func _setup_input() -> void:
 	_bind(&"move_right", KEY_D)
 	_bind(&"jump", KEY_SPACE)
 	_bind(&"sprint", KEY_SHIFT)
-	_bind(&"interact", KEY_E)
-	_bind(&"interact_alt", KEY_R)
-	_bind(&"detach", KEY_F)
-	# Машина: те же клавиши, но читаются только когда сидишь за рулём.
+	# Действия: что именно делает клавиша, решает взгляд, см. interaction/action_hold.gd
+	_bind(&"use", KEY_F)
+	_bind_mouse(&"hands", MOUSE_BUTTON_LEFT)
+	_bind(&"extra", KEY_R)
+	_bind(&"drop", KEY_G)
+	# Машина: читаются только когда сидишь за рулём. С действиями не пересекаются.
 	_bind(&"throttle", KEY_W)
 	_bind(&"brake_reverse", KEY_S)
 	_bind(&"steer_left", KEY_A)
 	_bind(&"steer_right", KEY_D)
 	_bind(&"handbrake", KEY_SPACE)
-	_bind(&"crawl", KEY_SHIFT)
-	_bind(&"toggle_4wd", KEY_F)
-	_bind(&"toggle_low", KEY_G)
-	_bind(&"toggle_lock", KEY_H)
+	_bind(&"boost", KEY_SHIFT)
+	_bind(&"crawl", KEY_CTRL)
+	_bind(&"toggle_4wd", KEY_Z)
+	_bind(&"toggle_low", KEY_X)
+	_bind(&"toggle_lock", KEY_C)
 	_bind(&"respawn", KEY_T)
 	_bind(&"reset_mud", KEY_M)
 
 
 func _bind(action: StringName, key: Key) -> void:
-	if not InputMap.has_action(action):
-		InputMap.add_action(action)
 	var ev := InputEventKey.new()
 	ev.physical_keycode = key
+	_add_event(action, ev)
+
+
+func _bind_mouse(action: StringName, button: MouseButton) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = button
+	_add_event(action, ev)
+
+
+func _add_event(action: StringName, ev: InputEvent) -> void:
+	if not InputMap.has_action(action):
+		InputMap.add_action(action)
 	InputMap.action_add_event(action, ev)
+
+
+## Как подписать клавишу действия в подсказке.
+func key_name(action: StringName) -> String:
+	var ev: InputEvent = InputMap.action_get_events(action)[0]
+	return "ЛКМ" if ev is InputEventMouseButton else OS.get_keycode_string((ev as InputEventKey).physical_keycode)
 
 
 ## Подождать после получения владения, прежде чем менять сетевые поля.

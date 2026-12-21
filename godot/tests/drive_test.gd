@@ -2,12 +2,19 @@ extends Node3D
 ## Автотесты езды без сети: физика машины, полигон и грязь. Перенесены из прошлого проекта.
 ##   godot --headless --fixed-fps 120 --path godot tests/drive_test.tscn            (все подряд)
 ##   godot --headless --fixed-fps 120 --path godot tests/drive_test.tscn -- mud     (одна группа)
-## Группы: road, hills, twist, bumps, mud, deep, deep2, dig, slope.
+## Группы: road, hills, twist, bumps, mud, deep, deep2, dig, slope, wheels, wear,
+## modes_engine (снят ремень, мотор заглушен), modes_missing и modes_one (нет колёс), modes_rims (голые диски),
+## modes_kick (раскрученная ступица), modes_switch, modes_switch2, modes_switch3 (щёлканье режимами), modes_whole (целая машина).
 
 const GROUPS := {
 	"road": ["_collision_matches", "_settle", "_launch_and_brake", "_turn"],
 	"hills": ["_hills", "_hold_on_slope"], "twist": ["_twist"], "bumps": ["_bumps", "_steps"],
 	"mud": ["_mud"], "deep": ["_deep_stuck"], "deep2": ["_deep"], "dig": ["_dig"], "slope": ["_side_slope"],
+	"wheels": ["_wheel_states"], "wear": ["_wheel_wear"],
+	"modes_engine": ["_engine_needs", "_dead_engine"], "modes_missing": ["_missing_pairs"], "modes_one": ["_missing_one"],
+	"modes_rims": ["_bare_rims"], "modes_kick": ["_hub_kick"],
+	"modes_switch": ["_switch_missing"], "modes_switch2": ["_switch_one"], "modes_switch3": ["_switch_rims"],
+	"modes_whole": ["_whole_modes"],
 }
 
 const MUD_FMT := "выехал=%s за %.1f с, z=%.1f, глубина %.2f м, на мостах %.0f Н"
@@ -398,3 +405,343 @@ func _side_slope() -> void:
 		if car.frame().origin.z < -62:
 			break
 	check("Косогор 20° без переворота", roll > 12 and roll < 35 and car.frame().origin.z < -62, "крен %.1f°, z=%.1f" % [roll, car.frame().origin.z])
+
+
+## Поставить колёсам состояния: Tire по порядку ПЛ, ПП, ЗЛ, ЗП
+func set_tires(states: Array) -> void:
+	car.net_parts = car.ALL_PARTS
+	car.net_tires = 0
+	for i in 4:
+		if states[i] == UazBody.Tire.NONE:
+			car.net_parts &= ~(1 << (Bukhanka.Part.WHEEL_FL + i))
+		else:
+			car._set_tire(i, states[i])
+
+
+## Разгон по дороге. x — максимум, км/ч; y — увод без руля за первые 3 с, м; z — посадка кузова, м
+func _run_on(states: Array, awd := false) -> Vector3:
+	set_tires(states)
+	await put(0, 85, 0.0, awd)
+	var height := car.frame().origin.y - ground.height(car.frame().origin.x, car.frame().origin.z)
+	var pull := 0.0
+	for i in 360:
+		drive(0.6)
+		await get_tree().physics_frame
+	pull = car.frame().origin.x
+	set_tires(states)
+	await put(0, 85, 0.0, awd)
+	var top := 0.0
+	for i in 1500:
+		drive(1.0, steer_to(0.0))
+		await get_tree().physics_frame
+		top = maxf(top, car.speed)
+		if car.frame().origin.z < -70.0:
+			break
+	return Vector3(top * 3.6, pull, height)
+
+
+func _wheel_states() -> void:
+	const O := UazBody.Tire.OK
+	const F := UazBody.Tire.FLAT
+	const R := UazBody.Tire.RIM
+	const N := UazBody.Tire.NONE
+	car.flat_life = 1.0e9  # здесь меряем езду, а не износ
+	var res := {}
+	for it: Array in [["целые", [O, O, O, O]], ["спущено ПЛ", [F, O, O, O]], ["диск ПЛ", [R, O, O, O]], ["нет ПЛ", [N, O, O, O]],
+			["спущен перед", [F, F, O, O]], ["перед на дисках", [R, R, O, O]], ["нет передних", [N, N, O, O]],
+			["спущено ЗЛ", [O, O, F, O]], ["диск ЗЛ", [O, O, R, O]], ["нет ЗЛ", [O, O, N, O]]]:
+		var r: Vector3 = await _run_on(it[1])
+		res[it[0]] = r
+		print("     %-16s макс %.0f км/ч, увод %+.2f м, высота %.3f м" % [it[0], r.x, r.y, r.z])
+	var ok: float = res["целые"].x
+	check("Без передних колёс быстро не поедешь", res["нет передних"].x < 12.0, "%.0f км/ч" % res["нет передних"].x)
+	check("Чем хуже перед, тем медленнее", ok > res["спущен перед"].x + 3.0 and res["спущен перед"].x > res["перед на дисках"].x
+		and res["перед на дисках"].x > res["нет передних"].x + 3.0, "%.0f > %.0f > %.0f > %.0f" % [ok, res["спущен перед"].x, res["перед на дисках"].x, res["нет передних"].x])
+	check("На спущенном ехать можно", res["спущено ПЛ"].x > 25.0, "%.0f км/ч" % res["спущено ПЛ"].x)
+	check("Без ведущего колеса машина не едет", res["нет ЗЛ"].x < 5.0, "%.0f км/ч" % res["нет ЗЛ"].x)
+	check("Целую не уводит", absf(res["целые"].y) < 0.3, "%.2f м" % res["целые"].y)
+	check("Уводит в сторону битого колеса", res["спущено ПЛ"].y < -0.1 and res["нет ПЛ"].y < -0.05, "%.2f / %.2f м" % [res["спущено ПЛ"].y, res["нет ПЛ"].y])
+	check("Кузов садится", res["спущен перед"].z < res["целые"].z - 0.02 and res["нет передних"].z < res["спущен перед"].z, "%.3f > %.3f > %.3f м" % [res["целые"].z, res["спущен перед"].z, res["нет передних"].z])
+	set_tires([N, N, N, N])
+	await put(0, 85)
+	var p := car.frame().origin
+	await _ticks(480)
+	check("Без колёс лежит спокойно", car.frame().origin.distance_to(p) < 0.02, "сдвиг %.4f м" % car.frame().origin.distance_to(p))
+	car.flat_life = 600.0
+
+
+func _wheel_wear() -> void:
+	set_tires([UazBody.Tire.FLAT, 0, 0, 0])
+	await put(0, 85)
+	var start := car.frame().origin
+	var run := 0.0
+	for i in 6000:
+		drive(0.35 if car.speed < 6.0 else 0.0, steer_to(0.0))
+		await get_tree().physics_frame
+		run = car.frame().origin.distance_to(start)
+		if car.tire_state(0) == UazBody.Tire.RIM or car.frame().origin.z < -70.0:
+			break
+	var worn := car._tire_wear[0]
+	check("Спущенная покрышка стирается на ходу", car.tire_state(0) == UazBody.Tire.RIM or worn > 0.1, "%.0f м, износ %.2f" % [run, worn])
+	car._wear_tire(0, 1.0)
+	check("Стёртая становится голым диском", car.tire_state(0) == UazBody.Tire.RIM and car.tire_state(1) == UazBody.Tire.OK, "")
+	set_tires([0, 0, 0, 0])
+	# Прокол: слабая кромка шину не берёт, сильная пробивает, грунт не пробивает никогда
+	var hit: Array[bool] = []
+	for it: Array in [[false, 20000.0, 8.0], [false, 36000.0, 8.0], [false, 36000.0, 3.0], [true, 36000.0, 8.0]]:
+		var c := UazBody.Contact.new()
+		c.terrain = it[0]
+		c.load = it[1]
+		c.v_long = it[2]
+		set_tires([0, 0, 0, 0])
+		car._damage_tires([c, null, null, null], 1.0 / 120.0)
+		hit.append(car.tire_state(0) == UazBody.Tire.FLAT)
+	check("Пробивает только сильный удар о кромку на скорости", hit == [false, true, false, false], str(hit))
+	set_tires([0, 0, 0, 0])
+
+# --- режимы езды на неисправной машине --------------------------------------
+# Жалоба: машина без шин и без ремня разгонялась, стоило пощёлкать 4×4, пониженной и блокировкой.
+
+## Режимы [название, 4×4, пониженная, блокировка]
+const MODES: Array = [["4×2", false, false, false], ["4×4", true, false, false],
+	["4×4+пониж", true, true, false], ["4×4+пониж+блок", true, true, true]]
+const SWITCHES: Array[String] = ["4×4", "пониженная", "блокировка"]
+
+
+## Скорость машины по земле, км/ч: в любую сторону, без подскоков
+func ground_kmh() -> float:
+	return Vector2(car.linear_velocity.x, car.linear_velocity.z).length() * 3.6
+
+
+## Щёлкает переключатель так же, как клавиша водителя: пониженная на ходу может отказать
+func flip(what: String) -> void:
+	match what:
+		"4×4": car.four_wheel_drive = not car.four_wheel_drive
+		"пониженная": car.set_low_range(not car.low_range)
+		"блокировка": car.diff_lock = not car.diff_lock
+
+
+## Мотор решает, работать ли ему, по тем же деталям, что и в игре (_physics_process без сети не идёт)
+func engine_by_parts() -> void:
+	car.engine_on = car.missing_for_engine().is_empty()
+
+
+func whole_again() -> void:
+	set_tires([0, 0, 0, 0])
+	car.engine_on = true
+	car.flat_life = 600.0
+	drive(0.0)
+
+
+## Полный газ по дороге. Возвращает наибольшую скорость, км/ч.
+## period > 0 — каждые period секунд щёлкаем следующим переключателем из keys.
+func top_speed(states: Array, awd: bool, low: bool, lock: bool, keys: Array = [], period := 0.0, seconds := 15.0) -> float:
+	set_tires(states)
+	await put(0, 85, 0.0, awd, low, lock)
+	var top := 0.0
+	var every := roundi(period * 120.0)
+	for i in roundi(seconds * 120.0):
+		drive(1.0, steer_to(0.0))
+		if every > 0 and i % every == every - 1:
+			flip(keys[(i / every) % keys.size()])
+		await get_tree().physics_frame
+		top = maxf(top, ground_kmh())
+		if car.frame().origin.z < -70.0:
+			break
+	return top
+
+
+func _engine_needs() -> void:
+	set_tires([0, 0, 0, 0])
+	check("Всё на месте: мотору всего хватает", car.missing_for_engine() == "", car.dash_text())
+	for it: Array in [[Bukhanka.Part.BELT, "ремня"], [Bukhanka.Part.ENGINE, "двигателя"],
+			[Bukhanka.Part.BATTERY, "аккумулятора"], [Bukhanka.Part.FUEL_TANK, "бензобака"]]:
+		car.net_parts = car.ALL_PARTS & ~(1 << it[0])
+		check("Без %s мотор не работает" % it[1], car.missing_for_engine() != "" and it[1] in car.dash_text(), car.dash_text())
+	car.net_parts = car.ALL_PARTS & ~(1 << Bukhanka.Part.RADIATOR)
+	check("Без радиатора мотор работает", car.missing_for_engine() == "", car.dash_text())
+	whole_again()
+
+
+## Ремень снят, газ в пол, водитель щёлкает режимами: ехать не на чем
+func _dead_engine() -> void:
+	const N := UazBody.Tire.NONE
+	const R := UazBody.Tire.RIM
+	car.flat_life = 1.0e9
+	for it: Array in [["целая", [0, 0, 0, 0]], ["на дисках", [R, R, R, R]], ["нет задних", [0, 0, N, N]], ["без колёс", [N, N, N, N]]]:
+		set_tires(it[1])
+		await put(0, 85)
+		car.net_parts &= ~(1 << Bukhanka.Part.BELT)
+		engine_by_parts()
+		drive(0.0)
+		await _ticks(60)  # ручник отпущен, машина успокоилась
+		var from := car.frame().origin
+		var shift := 0.0
+		for i in 120 * 8:
+			drive(1.0)
+			if i % 40 == 39:
+				flip(SWITCHES[(i / 40) % 3])
+			await get_tree().physics_frame
+			shift = maxf(shift, car.frame().origin.distance_to(from))
+		check("Без ремня стоит (%s)" % it[0], shift < 0.05, "сдвиг %.3f м за 8 с, мотор %s" % [shift, "работает" if car.engine_on else "заглушен"])
+	# Мотор заглох на ходу. На 9 км/ч уже включается и пониженная
+	for it: Array in [["целая", [0, 0, 0, 0], 20.0], ["целая", [0, 0, 0, 0], 9.0], ["на дисках", [R, R, R, R], 20.0], ["нет задних", [0, 0, N, N], 20.0]]:
+		set_tires(it[1])
+		await put(0, 85)
+		car.engine_on = false
+		drive(0.0)
+		await _ticks(60)
+		car.linear_velocity = car.frame().basis * Vector3.FORWARD * float(it[2]) / 3.6
+		for k in 4:
+			car.omega[k] = float(it[2]) / 3.6 / car._radius(k)
+		var slowest := 999.0
+		var gain := 0.0
+		for i in 120 * 10:
+			drive(1.0, steer_to(0.0))
+			if i % 40 == 39:
+				flip(SWITCHES[(i / 40) % 3])
+			await get_tree().physics_frame
+			slowest = minf(slowest, ground_kmh())
+			gain = maxf(gain, ground_kmh() - slowest)
+		check("Заглушенная не ускоряется (%s, %.0f км/ч)" % [it[0], it[2]], gain < 0.3 and slowest < it[2],
+			"прибавка %.2f км/ч, в конце %.1f км/ч" % [gain, ground_kmh()])
+	whole_again()
+
+
+## Во всех режимах подряд: не быстрее limit; на 4×4 не медленнее least
+func _limit_all(title: String, states: Array, limit: float, least := -1.0) -> void:
+	for m: Array in MODES:
+		var v: float = await top_speed(states, m[1], m[2], m[3])
+		check("%s, %s: не быстрее %.0f км/ч" % [title, m[0], limit], v <= limit, "%.1f км/ч" % v)
+		if least > 0.0 and m[0] == "4×4":
+			check("%s, 4×4: всё же едет" % title, v > least, "%.1f км/ч" % v)
+
+
+func _missing_pairs() -> void:
+	const N := UazBody.Tire.NONE
+	await _limit_all("Нет обоих задних", [0, 0, N, N], 8.0)
+	await _limit_all("Нет обоих передних", [N, N, 0, 0], 10.0)
+	await _limit_all("Нет трёх, целое ПЛ", [0, N, N, N], 2.0)
+	await _limit_all("Нет трёх, целое ЗП", [N, N, N, 0], 2.0)
+	whole_again()
+
+
+func _missing_one() -> void:
+	const N := UazBody.Tire.NONE
+	await _limit_all("Нет ЗЛ", [0, 0, N, 0], 15.0, 3.0)
+	await _limit_all("Нет ПЛ", [N, 0, 0, 0], 15.0)
+	await _limit_all("Нет всех колёс", [N, N, N, N], 2.0)
+	whole_again()
+
+
+func _bare_rims() -> void:
+	const R := UazBody.Tire.RIM
+	var states := [R, R, R, R]
+	var base: float = await top_speed(states, false, false, false)
+	check("Четыре голых диска, 4×2: не быстрее 17 км/ч", base <= 17.0, "%.1f км/ч" % base)
+	for m: Array in [["4×4", true, false, false], ["4×2+пониж", false, true, false], ["4×2+блок", false, false, true],
+			["4×4+пониж", true, true, false], ["4×4+пониж+блок", true, true, true]]:
+		var v: float = await top_speed(states, m[1], m[2], m[3])
+		check("Четыре голых диска, %s: не быстрее 17 км/ч и без прибавки к 4×2" % m[0], v <= 17.0 and v <= base + 1.0, "%.1f при %.1f на 4×2" % [v, base])
+	whole_again()
+
+
+## Раскрученная впустую ступица не должна выстрелить машиной, когда её подключают к целым колёсам
+func _hub_kick() -> void:
+	const N := UazBody.Tire.NONE
+	for it: Array in [["нет задних, 4×4", [0, 0, N, N], "4×4", true], ["нет ЗЛ, блокировка", [0, 0, N, 0], "блокировка", true],
+			["нет ЗП, блокировка", [0, 0, 0, N], "блокировка", true], ["нет задних, 4×4, ремень снят", [0, 0, N, N], "4×4", false],
+			["нет ЗЛ, блокировка, ремень снят", [0, 0, N, 0], "блокировка", false]]:
+		set_tires(it[1])
+		await put(0, 85)
+		for i in 480:
+			drive(1.0, steer_to(0.0))
+			await get_tree().physics_frame
+		var hub := maxf(absf(car.omega[2]), absf(car.omega[3]))
+		if not it[3]:
+			car.net_parts &= ~(1 << Bukhanka.Part.BELT)
+			engine_by_parts()
+		drive(0.0)
+		flip(it[2])
+		var top := 0.0
+		for i in 480:
+			await get_tree().physics_frame
+			top = maxf(top, ground_kmh())
+		check("Нет рывка от ступицы (%s)" % it[0], top <= 1.5, "%.2f км/ч после включения, ступица крутилась %.0f рад/с" % [top, hub])
+		car.engine_on = true
+	whole_again()
+
+
+## Щёлканье режимами не должно быть выгоднее, чем ехать в лучшем из них
+func _switching(cases: Array) -> void:
+	car.flat_life = 1.0e9
+	for it: Array in cases:
+		var best := 0.0
+		var best_mode := ""
+		for m: Array in MODES + [["4×2+блок", false, false, true], ["4×4+блок", true, false, true]]:
+			var v: float = await top_speed(it[1], m[1], m[2], m[3])
+			if v > best:
+				best = v
+				best_mode = m[0]
+		for s: Array in [["4×4", ["4×4"], 0.25], ["4×4", ["4×4"], 0.5], ["всё по очереди", SWITCHES, 0.25], ["всё по очереди", SWITCHES, 0.5]]:
+			var v: float = await top_speed(it[1], false, false, false, s[1], s[2])
+			check("%s: щёлкать %s раз в %.2f с не выгоднее" % [it[0], s[0], s[2]], v <= best + 1.0,
+				"%.1f км/ч, лучший режим %s — %.1f" % [v, best_mode, best])
+	whole_again()
+
+
+func _switch_missing() -> void:
+	const N := UazBody.Tire.NONE
+	await _switching([["Нет задних", [0, 0, N, N]], ["Нет передних", [N, N, 0, 0]]])
+
+
+func _switch_one() -> void:
+	const N := UazBody.Tire.NONE
+	await _switching([["Нет ЗЛ", [0, 0, N, 0]], ["Без колёс", [N, N, N, N]]])
+
+
+func _switch_rims() -> void:
+	const R := UazBody.Tire.RIM
+	await _switching([["На дисках", [R, R, R, R]], ["Зад на дисках", [0, 0, R, R]]])
+
+
+## Скорость целой машины по тикам. На at-м тике щёлкаем what ("" — ничего), потом ещё 2 с
+func _trace(gas: float, what: String, start := 40.0) -> PackedFloat32Array:
+	set_tires([0, 0, 0, 0])
+	await put(0, 85)
+	for i in 120 * 12:
+		drive(1.0, steer_to(0.0))
+		await get_tree().physics_frame
+		if car.speed * 3.6 > start:
+			break
+	drive(gas, steer_to(0.0))
+	await _ticks(60)
+	if what != "":
+		flip(what)
+	var out := PackedFloat32Array()
+	for i in 240:
+		out.append(ground_kmh())
+		drive(gas, steer_to(0.0))
+		await get_tree().physics_frame
+	return out
+
+
+## Наибольшее изменение скорости за четверть секунды, км/ч
+func _jerk(v: PackedFloat32Array) -> float:
+	var worst := 0.0
+	for i in v.size() - 30:
+		worst = maxf(worst, absf(v[i + 30] - v[i]))
+	return worst
+
+
+func _whole_modes() -> void:
+	for start: float in [15.0, 40.0]:
+		for gas: float in [0.0, 1.0]:
+			var plain := _jerk(await _trace(gas, "", start))
+			for what: String in ["4×4", "блокировка"]:
+				var j := _jerk(await _trace(gas, what, start))
+				check("Целая на %.0f км/ч, газ %.0f: %s без рывка" % [start, gas, what], j <= plain + 1.0, "%.2f км/ч за 0.25 с, без переключения %.2f" % [j, plain])
+	for m: Array in [["4×2", false, false, false], ["4×4", true, false, false], ["4×4+блок", true, false, true]]:
+		var v: float = await top_speed([0, 0, 0, 0], m[1], m[2], m[3])
+		check("Целая, %s: разгоняется выше 50 км/ч" % m[0], v > 50.0, "%.0f км/ч" % v)
+	whole_again()

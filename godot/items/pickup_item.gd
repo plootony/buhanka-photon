@@ -10,6 +10,8 @@ extends RigidBody3D
 ##     новый держатель видит себя в net_holder и забирает предмет.
 ##   - Положить в салоне: предмет «приклеивается» к машине (net_vehicle + локальная позиция).
 
+const ActionHold := preload("res://interaction/action_hold.gd")
+
 @export var display_name := "предмет"
 
 @onready var sync: Node = $FusionSharedReplicator
@@ -92,13 +94,13 @@ func _process(_delta: float) -> void:
 
 # ---------------------------------------------------------------- Interactable
 
-func get_prompt_for(_player: Node, _it: Interactable) -> String:
+func get_actions(player: Node, it: Interactable) -> Array:
 	if is_instance_valid(net_holder):
-		return "%s у %s" % [display_name, net_holder.net_nickname]
-	return "E — взять %s" % display_name
+		return [ActionHold.note("%s у %s" % [display_name, net_holder.net_nickname], it)]
+	return [ActionHold.make(&"take", ActionHold.USE, "взять %s" % display_name, 0.0, "Руки заняты" if player.net_held else "", it)]
 
 
-func interact(player: Node, _it: Interactable, _alt: bool) -> void:
+func perform(player: Node, _it: Interactable, _id: StringName) -> void:
 	if is_instance_valid(net_holder) or player.net_held != null:
 		return
 	if sync.has_authority():
@@ -140,6 +142,18 @@ func rest_height(bus: Bukhanka) -> float:
 	return bus.cargo_bounds.position.y
 
 
+## Только что созданную деталь отдаём в руки тому, кто её снял. Место, куда она ляжет,
+## если он не возьмёт (вышел из игры или занял руки), должно быть задано заранее.
+func deliver(player_id: int) -> void:
+	net_holder_id = player_id
+	if player_id != Net.local_id():
+		await Net.settle_authority()  # держатель должен дойти до остальных раньше, чем пропадёт владелец
+		if is_inside_tree() and sync.has_authority() and net_holder_id == player_id:
+			sync.want_authority(false)
+	else:
+		_receive_in_hands(Net.local_player)
+
+
 func give_to(target: Node) -> void:
 	if not sync.has_authority():
 		return
@@ -150,6 +164,15 @@ func give_to(target: Node) -> void:
 
 
 # ---------------------------------------------------------------- Владение
+
+## Предмет назначен мне. Если руки успели занять, он остаётся лежать.
+func _receive_in_hands(me: Node) -> void:
+	if me.net_held == null or me.net_held == self:
+		_take(me)
+	else:
+		net_holder = null
+		_apply_physics_state()
+
 
 func _take(player: Node) -> void:
 	net_holder = player
@@ -183,7 +206,7 @@ func _on_authority_changed(has_auth: bool) -> void:
 	if _want_pickup and me and not is_instance_valid(net_holder) and me.net_held == null:
 		_take(me)
 	elif me and net_holder == me:
-		me.net_held = self  # мне передали
+		_receive_in_hands(me)  # мне передали
 	_want_pickup = false
 	_apply_physics_state()
 

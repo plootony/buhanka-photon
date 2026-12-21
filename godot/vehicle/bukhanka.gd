@@ -20,6 +20,7 @@ const FLOOR_Y := 0.79 ## Пол салона, м
 const INTERIOR_BASE := Vector3(0, -5000, 0)
 
 const PartScene := preload("res://parts/car_part.tscn")
+const ActionHold := preload("res://interaction/action_hold.gd")
 
 ## Биты net_parts: что установлено на машине. Двери, колёса и агрегаты снимаются и ставятся,
 ## остальное пока только хранится (руль уже влияет на управление).
@@ -39,6 +40,8 @@ const UNITS := [
 ]
 ## Бит кожуха мотора в net_doors: открывается той же просьбой, что и дверь.
 const HOOD := DOOR_COUNT
+const STOP_ENGINE_KMH := 8.0 ## Быстрее мотор не глушится, как в DayZ
+const REACH := 4.0 ## Дальше от детали игрок до неё не дотянется, м
 const HOOD_ANGLE := 80.0 ## Шарнир сзади, вверх поднимается передний край
 ## Сам кожух (Part.COVER) тоже снимается: вес в кг и где лежит в салоне, если руки заняты.
 const COVER_MASS := 6.0
@@ -92,6 +95,8 @@ var _load: Array[Vector4] = []
 var net_seats: Array[int] = [0, 0, 0, 0, 0, 0, 0, 0]
 var net_doors := 0
 var net_parts := ALL_PARTS
+## Покрышки, по байту на колесо: биты 0–1 — Tire (без NONE), 2–7 — износ спущенной.
+var net_tires := 0
 ## Ходовая для остальных игроков, по байту на колесо.
 var net_travel := 0
 var net_omega := 0
@@ -111,8 +116,12 @@ var _belt_material := ShaderMaterial.new()
 var _door_base: Array[Transform3D] = []
 var _claim_timer := 0.0
 var _was_driving := false
+var _had_driver := false
+var _installs := []  ## [предмет, кто ставил]: деталь уже на машине, ждём, пока он уберёт предмет
 var _shown_parts := -1
 var _shown_hood := -1
+var _shown_tires := -1
+var _tire_wear: Array[float] = [0.0, 0.0, 0.0, 0.0]  ## точный износ у владельца, в сеть идёт округлённый
 var _mud_asked := false      ## снимок грязи получен целиком
 var _mud_timer := 0.0
 var _mud_guests := {}        ## кому досылаем снимок: номер игрока -> плитки
@@ -148,12 +157,14 @@ func _physics_process(delta: float) -> void:
 	_set_simulated(sync.has_authority())
 	_load_tick()
 	if sync.has_authority():
-		engine_on = net_seats[0] != 0 and missing_for_engine().is_empty()
+		_engine_tick()
+		_installs_tick()
 		_simulate(delta)
 		if global_position.y < -30.0:
 			respawn()
 		_publish()
 	else:
+		_had_driver = net_seats[0] != 0
 		_receive(delta)
 	_mud_tick(delta)
 
@@ -193,6 +204,7 @@ func _set_simulated(on: bool) -> void:
 
 func _process(delta: float) -> void:
 	_update_visuals(delta)
+	_flatten_tires()
 	_animate(delta)
 	_spin_belt(delta)
 
@@ -219,10 +231,18 @@ func is_bay_open() -> bool:
 
 ## Чего не хватает, чтобы мотор работал. Пусто — всё на месте.
 func missing_for_engine() -> String:
-	for p: int in [Part.ENGINE, Part.BATTERY, Part.FUEL_TANK]:
+	for p: int in [Part.ENGINE, Part.BELT, Part.BATTERY, Part.FUEL_TANK]:
 		if not has_part(p):
 			return UNITS[p - Part.ENGINE][1]
 	return ""
+
+
+func is_moving() -> bool:
+	return linear_velocity.length() > 1.0
+
+
+func _moving_text() -> String:
+	return "Сначала остановите машину" if is_moving() else ""
 
 
 func seat_of(player_id: int) -> int:
@@ -308,6 +328,36 @@ func rpc_seat(seat: int, player_id: int) -> void:
 	net_seats = s  # присваиваем новый массив, чтобы изменение точно ушло в сеть
 
 
+# ---------------------------------------------------------------- Мотор
+
+## Мотор заводит и глушит водитель. Состояние у владельца в engine_on, остальным идёт битом в net_drive,
+## поэтому новый водитель и вошедший позже получают его готовым.
+func request_engine(on: bool) -> void:
+	if sync.has_authority():
+		rpc_engine(on, Net.local_id())
+	else:
+		Fusion.rpc_to(Fusion.TARGET_OWNER, rpc_engine, on, Net.local_id())
+
+
+@rpc("any_peer")
+func rpc_engine(on: bool, player_id: int) -> void:
+	if not sync.has_authority() or player_id == 0 or net_seats[0] != player_id:
+		return
+	if on and missing_for_engine() != "":
+		_send_note(player_id, "Мотор не заведётся: нет %s" % missing_for_engine())
+	elif on or absf(speed) * 3.6 <= STOP_ENGINE_KMH:
+		engine_on = on
+
+
+## Сам мотор только глохнет: пропала нужная деталь или водитель бросил машину на ходу.
+## Стоящая машина без водителя держится ручником и работает на холостых.
+func _engine_tick() -> void:
+	var driver := net_seats[0] != 0
+	if missing_for_engine() != "" or (_had_driver and not driver and is_moving()):
+		engine_on = false
+	_had_driver = driver
+
+
 # ---------------------------------------------------------------- Съёмные детали
 
 ## Какую деталь обслуживает зона взаимодействия (-1 — никакую).
@@ -342,7 +392,7 @@ static func is_removable(part: int) -> bool:
 	return part >= 0 and (part <= Part.WHEEL_RR or is_cabin_part(part))
 
 
-## Что мешает снять или поставить деталь ("" — ничего). Спрашивает и подсказка, и владелец машины.
+## Какая другая деталь мешает ("" — никакая).
 func part_blocked(part: int) -> String:
 	if part in UNDER_HOOD and not is_bay_open():
 		return "Сначала откройте кожух"
@@ -351,6 +401,30 @@ func part_blocked(part: int) -> String:
 	if part == Part.BELT and not has_part(Part.ENGINE):
 		return "Сначала поставьте двигатель"
 	return ""
+
+
+## Почему деталь сейчас нельзя снять или поставить ("" — можно). Спрашивает и подсказка, и владелец машины.
+func work_blocked(part: int) -> String:
+	if is_moving():
+		return _moving_text()
+	if part_blocked(part) != "":
+		return part_blocked(part)
+	if is_unit(part) and engine_on:
+		return "Сначала заглушите мотор"
+	if part <= Part.DOOR_4 and not is_door_open(part):
+		return "Сначала откройте дверь"
+	return ""
+
+
+## Где игрок относительно машины. Тело пассажира стоит в отсеке салона, а не в мире.
+func _where(player: Node) -> Vector3:
+	if not player.is_in_vehicle(self):
+		return to_local(player.global_position)
+	return seat_local(player.net_seat).origin if player.net_seat >= 0 else player.net_local_pos
+
+
+func _hands_busy(player_id: int) -> bool:
+	return get_tree().get_nodes_in_group(&"items").any(func(i: Node) -> bool: return i.net_holder_id == player_id)
 
 
 ## Подходит ли снятая деталь к месту: колёса взаимозаменяемы, дверь — только на своё.
@@ -377,31 +451,32 @@ func request_detach(part: int, player_id: int) -> void:
 
 
 ## Поставить деталь item_part на место slot. Ответ придёт в rpc_attach_result.
-func request_attach(slot: int, item_part: int, player_id: int) -> void:
+func request_attach(slot: int, item_part: int, tire: int, player_id: int) -> void:
 	if sync.has_authority():
-		rpc_attach(slot, item_part, player_id)
+		rpc_attach(slot, item_part, tire, player_id)
 	else:
-		Fusion.rpc_to(Fusion.TARGET_OWNER, rpc_attach, slot, item_part, player_id)
+		Fusion.rpc_to(Fusion.TARGET_OWNER, rpc_attach, slot, item_part, tire, player_id)
 
 
 @rpc("any_peer")
 func rpc_detach(part: int, player_id: int) -> void:
-	if not sync.has_authority() or not is_removable(part) or not has_part(part):
-		return  # уже сняли: второй одновременный запрос не создаст вторую деталь
-	if linear_velocity.length() > 1.0:
-		_send_note(player_id, "Сначала остановите машину")
+	var who := Net.player_by_id(player_id)
+	if not sync.has_authority() or not is_removable(part) or who == null:
 		return
-	var why := part_blocked(part)
+	var why := work_blocked(part)
+	if not has_part(part):
+		why = "Уже снято"  # второй одновременный запрос не создаст вторую деталь
+	elif _where(who).distance_to(to_local(part_transform(part).origin)) > REACH:
+		why = "Слишком далеко"
 	if why != "":
 		_send_note(player_id, why)
 		return
 	var spawner := get_tree().get_first_node_in_group(&"spawner")
 	var xf := part_transform(part).orthonormalized()
 	# Выносим деталь наружу, чтобы она не появилась внутри кузова.
-	var who := Net.player_by_id(player_id)
 	var side := to_local(xf.origin).x
-	if (part in UNDER_HOOD or part == Part.COVER) and who:
-		side = to_local(who.global_position).x  # из середины машины — на сторону того, кто снимал
+	if part in UNDER_HOOD or part == Part.COVER:
+		side = _where(who).x  # из середины машины — на сторону того, кто снимал
 	var out := global_basis.x * (1.0 if side >= 0.0 else -1.0) * 0.45
 	if part == Part.DOOR_3 or part == Part.DOOR_4:
 		out = -global_basis.z * 0.5
@@ -415,6 +490,7 @@ func rpc_detach(part: int, player_id: int) -> void:
 	if part <= Part.DOOR_4:
 		# Наклоняем от машины, чтобы дверь упала, а не осталась стоять в проёме.
 		xf.basis = Basis(Vector3.UP.cross(out).normalized(), 0.35) * xf.basis
+	var free_hands := not _hands_busy(player_id)
 	net_parts &= ~(1 << part)
 	if part <= Part.DOOR_4:
 		net_doors &= ~(1 << (part - Part.DOOR_0))
@@ -423,36 +499,66 @@ func rpc_detach(part: int, player_id: int) -> void:
 	# Задаём после spawn(), как в примерах Photon: через pre_spawn_function значения не доходят.
 	var item: CarPart = spawner.spawn(PartScene)
 	item.net_part = part
+	if is_wheel(part):
+		item.net_tire = tire_byte(part - Part.WHEEL_FL)
 	if is_cabin_part(part):  # ставим у земли, иначе тяжёлое падает и заваливается набок
 		xf = global_transform.orthonormalized() * Transform3D(Basis.IDENTITY, to_local(xf.origin))
 		xf.origin += global_basis.y * (item.rest_height(self) - FLOOR_Y + 0.08 - to_local(xf.origin).y)
 	item.global_transform = xf
-	if is_cabin_part(part) and who and who.is_in_vehicle(self):
+	if is_cabin_part(part) and who.is_in_vehicle(self):
 		# Снимали из салона: кладём на пол позади себя, дальше деталь едет с машиной.
 		var at: Vector2 = COVER_SPOT if part == Part.COVER else UNITS[part - Part.ENGINE][3]
 		item.net_local_pos = Vector3(at.x, item.rest_height(self), at.y)
 		item.net_local_rot = Quaternion.IDENTITY
 		item.net_vehicle = self
+	if free_hands:
+		item.deliver(player_id)
 
 
 @rpc("any_peer")
-func rpc_attach(slot: int, item_part: int, player_id: int) -> void:
+func rpc_attach(slot: int, item_part: int, tire: int, player_id: int) -> void:
 	if not sync.has_authority():
 		return
-	var ok := is_removable(slot) and not has_part(slot) and part_fits(item_part, slot) and part_blocked(slot) == ""
-	if ok:
+	var who := Net.player_by_id(player_id)
+	if who == null or not is_removable(slot) or not part_fits(item_part, slot):
+		return
+	var why := work_blocked(slot)
+	if has_part(slot):
+		why = "Место уже занято"
+	elif _where(who).distance_to(to_local(part_transform(slot).origin)) > REACH:
+		why = "Слишком далеко"
+	if why == "":
 		net_parts |= 1 << slot
+		if is_wheel(slot):
+			_set_tire(slot - Part.WHEEL_FL, tire)
+		for item in get_tree().get_nodes_in_group(&"items"):
+			if item is CarPart and item.net_holder_id == player_id and item.net_part == item_part:
+				_installs.append([item, player_id])
 	if player_id == Net.local_id():
-		rpc_attach_result(ok)
+		rpc_attach_result(why)
 	else:
-		Fusion.rpc_to_player(player_id, rpc_attach_result, ok)
+		Fusion.rpc_to_player(player_id, rpc_attach_result, why)
 
 
-## Выполняется у того, кто ставил: предмет исчезает, только когда владелец машины подтвердил.
+## Поставивший вышел из игры раньше, чем убрал предмет: убираем за него, иначе деталь удвоится.
+func _installs_tick() -> void:
+	for i in range(_installs.size() - 1, -1, -1):
+		if not is_instance_valid(_installs[i][0]) or _installs[i][0].is_queued_for_deletion():
+			_installs.remove_at(i)
+		elif Net.player_by_id(_installs[i][1]) == null:
+			var item: CarPart = _installs[i][0]
+			if item.sync.has_authority():
+				_installs.remove_at(i)
+				get_tree().get_first_node_in_group(&"spawner").despawn(item)
+			else:
+				item.sync.want_authority(true)
+
+
+## Выполняется у того, кто ставил: предмет исчезает, только когда владелец машины подтвердил. why — причина отказа.
 @rpc("any_peer")
-func rpc_attach_result(ok: bool) -> void:
+func rpc_attach_result(why: String) -> void:
 	if Net.local_player:
-		Net.local_player.on_attach_result(ok)
+		Net.local_player.on_attach_result(why)
 
 
 @rpc("any_peer")
@@ -469,8 +575,9 @@ func _send_note(player_id: int, text: String) -> void:
 
 ## Приводит вид и физику к net_parts. Работает у всех, в том числе у опоздавших.
 func _apply_parts() -> void:
-	if _shown_parts == net_parts and _shown_hood == int(is_hood_open()):
+	if _shown_parts == net_parts and _shown_hood == int(is_hood_open()) and _shown_tires == net_tires:
 		return
+	_shown_tires = net_tires
 	_shown_parts = net_parts
 	_shown_hood = int(is_hood_open())
 	for i in UNITS.size():
@@ -480,6 +587,7 @@ func _apply_parts() -> void:
 		(doors.get_child(i) as Node3D).visible = has_part(Part.DOOR_0 + i)
 	for i in WHEEL_COUNT:
 		wheels[i].visible = has_wheel(i)
+		TireLook.apply(wheels[i], tire_state(i), wheels[i].material_overlay as ShaderMaterial)
 
 
 ## Двигатель и ремень под закрытым кожухом не нащупать, а пустое место
@@ -506,89 +614,231 @@ func has_wheel(i: int) -> bool:
 	return has_part(Part.WHEEL_FL + i)
 
 
-# ---------------------------------------------------------------- Подсказки и E/R/F
+# ---------------------------------------------------------------- Покрышки
 
-func get_prompt_for(player: Node, it: Interactable) -> String:
+const WHEEL_NAMES: Array[String] = ["переднее левое", "переднее правое", "заднее левое", "заднее правое"]
+const WHEEL_SHORT: Array[String] = ["ПЛ", "ПП", "ЗЛ", "ЗП"]
+
+
+func tire_byte(i: int) -> int:
+	return (net_tires >> (i * 8)) & 255
+
+
+func tire_state(i: int) -> int:
+	return tire_byte(i) & 3 if has_wheel(i) else Tire.NONE
+
+
+func _set_tire(i: int, byte: int) -> void:
+	net_tires = net_tires & ~(255 << (i * 8)) | (byte & 255) << (i * 8)
+	_tire_wear[i] = (byte >> 2) / 63.0
+
+
+func _wear_tire(i: int, amount: float) -> void:
+	# Владелец мог смениться: продолжаем с того износа, что пришёл по сети
+	var known := (tire_byte(i) >> 2) / 63.0
+	_tire_wear[i] = (_tire_wear[i] if absf(_tire_wear[i] - known) < 0.03 else known) + amount
+	if _tire_wear[i] >= 1.0:
+		_set_tire(i, Tire.RIM)
+		_tell_driver("Покрышка разлетелась: %s колесо" % WHEEL_NAMES[i])
+	else:
+		var wear := _tire_wear[i]
+		net_tires = net_tires & ~(255 << (i * 8)) | (Tire.FLAT | int(wear * 63.0) << 2) << (i * 8)
+
+
+func _burst_tire(i: int) -> void:
+	_set_tire(i, Tire.FLAT)
+	_tell_driver("Пробито %s колесо" % WHEEL_NAMES[i])
+
+
+func _tell_driver(text: String) -> void:
+	if net_seats[0] != 0:
+		_send_note(net_seats[0], text)
+
+
+## Целое спустить, спущенное накачать, на голый диск надеть новую покрышку.
+func request_tire(i: int, player_id: int) -> void:
+	if sync.has_authority():
+		rpc_tire(i, tire_state(i), player_id)
+	else:
+		Fusion.rpc_to(Fusion.TARGET_OWNER, rpc_tire, i, tire_state(i), player_id)
+
+
+## seen — что видел игрок: если колесо уже изменилось, второй запрос ничего не испортит.
+@rpc("any_peer")
+func rpc_tire(i: int, seen: int, player_id: int) -> void:
+	if not sync.has_authority() or i < 0 or i >= WHEEL_COUNT or not has_wheel(i) or tire_state(i) != seen:
+		return
+	if is_moving():
+		_send_note(player_id, _moving_text())
+		return
+	_set_tire(i, Tire.FLAT if seen == Tire.OK else Tire.OK)
+
+
+## Спущенные колёса сплющены там, где под ними земля.
+func _flatten_tires() -> void:
+	for i in WHEEL_COUNT:
+		if tire_state(i) != Tire.FLAT:
+			continue
+		var hub := wheels[i].global_position
+		_ray.from = hub
+		_ray.to = hub + Vector3.DOWN * wheel_radius
+		var hit := get_world_3d().direct_space_state.intersect_ray(_ray)
+		var height := wheel_radius if hit.is_empty() else clampf(hub.distance_to(hit.position), 0.22, wheel_radius)
+		TireLook.flatten(wheels[i], height, wheels[i].material_overlay as ShaderMaterial)
+
+
+## Что с колёсами, для строки водителя.
+func tires_text() -> String:
+	var out := ""
+	for i in WHEEL_COUNT:
+		match tire_state(i):
+			Tire.FLAT: out += "   %s спущено" % WHEEL_SHORT[i]
+			Tire.RIM: out += "   %s без покрышки" % WHEEL_SHORT[i]
+			Tire.NONE: out += "   %s нет колеса" % WHEEL_SHORT[i]
+	return out
+
+
+# ---------------------------------------------------------------- Действия
+
+## Что игрок может сделать с тем, на что смотрит. Считает каждый у себя, поэтому подсказка
+## и причина отказа одинаковы у владельца машины и у остальных.
+func get_actions(player: Node, it: Interactable) -> Array:
 	var part := part_of(it)
-	if part >= 0 and not has_part(part) and _held_fits(player, part):
-		if part_blocked(part) != "":
-			return part_blocked(part)
-		return "E — поставить %s" % player.net_held.display_name
+	var seated: bool = player.net_seat >= 0
+	if seated and part >= 0:
+		return _seated_actions(player, it, part)
+	var out := []
+	if part >= 0 and not has_part(part):
+		if _held_fits(player, part):
+			out.append(_attach_action(player, it, part))
+		elif it.action == &"wheel":
+			out.append(ActionHold.note("Здесь нет колеса", it))
+		elif it.action == &"unit":
+			out.append(ActionHold.note("Здесь нет %s" % UNITS[it.index][1], it))
 	match it.action:
 		&"wheel":
-			return "F — снять колесо" if has_part(part) else "Здесь нет колеса"
-		&"unit":
-			var names: Array = UNITS[it.index]
-			if not has_part(part):
-				return "Здесь нет %s" % names[1]
-			var tail := ",  R — закрыть кожух" if is_hood_open() and (part in UNDER_HOOD or part == Part.RADIATOR) else ""
-			return ("F — снять %s" % names[0] if part_blocked(part) == "" else part_blocked(part)) + tail
-		&"hood":
-			return "R — закрыть кожух,  F — снять" if is_hood_open() else "R — открыть кожух мотора,  F — снять"
+			if has_part(part):
+				var state := tire_state(it.index)
+				out.append(_detach_action(player, it, part, ActionHold.USE))
+				out.append(ActionHold.make(&"tire", ActionHold.EXTRA, ["спустить", "накачать", "надеть новую покрышку"][state],
+						ActionHold.TIME[["flat", "inflate", "tire"][state]], _moving_text(), it))
+		&"hood", &"unit":
+			out.append_array(_bay_actions(player, it, part))
 		&"door":
-			var open := is_door_open(it.index)
-			if not open:
-				return "R — открыть дверь,  F — снять"
-			var tail := ",  R — закрыть,  F — снять" if has_part(part) else ""
-			if player.is_in_vehicle(self):
-				return "E — выйти" + tail
-			if it.param >= 0:
-				return ("E — сесть за руль" if it.param == 0 else "E — сесть") + tail
-			return "E — залезть в салон" + tail
+			if has_part(part):
+				out.append(_door_action(it))
+			if is_door_open(it.index):
+				if player.is_in_vehicle(self):
+					out.append(ActionHold.make(&"leave", ActionHold.USE, "выйти", ActionHold.TIME.seat, "", it))
+				elif it.param >= 0:
+					out.append(ActionHold.make(&"sit", ActionHold.USE, "сесть за руль" if it.param == 0 else "сесть",
+							ActionHold.TIME.seat, "Место занято" if net_seats[it.param] != 0 else "", it))
+				else:
+					out.append(ActionHold.make(&"enter", ActionHold.USE, "залезть в салон", ActionHold.TIME.seat, "", it))
+				if has_part(part):
+					out.append(_detach_action(player, it, part, ActionHold.EXTRA))
 		&"seat":
 			if net_seats[it.index] != 0:
-				return "Занято"
-			return "E — сесть за руль" if it.index == 0 else "E — сесть"
-	return it.prompt
+				out.append(ActionHold.note("Занято", it))
+			else:
+				var to := "пересесть" if seated else "сесть"
+				out.append(ActionHold.make(&"sit", ActionHold.USE, to + " за руль" if it.index == 0 else to, 0.0, "", it))
+	return out
 
 
-## Пустое ли место под взглядом и подходит ли к нему то, что в руках.
-func slot_free_for(player: Node, it: Interactable) -> bool:
-	var part := part_of(it)
-	return part >= 0 and not has_part(part) and _held_fits(player, part)
+## Сидя достаём до своей двери, а с передних мест на стоящей машине — до кожуха и агрегатов.
+func _seated_actions(player: Node, it: Interactable, part: int) -> Array:
+	var door: int = CAB_SEAT_EXIT_DOOR.get(player.net_seat, -1)
+	if door < 0:
+		return []
+	if it.action == &"door":
+		return [_door_action(it)] if it.index == door and has_part(part) else []
+	if not is_cabin_part(part) or is_moving():
+		return []
+	if has_part(part):
+		return _bay_actions(player, it, part)
+	return [_attach_action(player, it, part)] if _held_fits(player, part) else []
+
+
+func _bay_actions(player: Node, it: Interactable, part: int) -> Array:
+	if not has_part(part):
+		return []
+	var out := []
+	if it.action == &"hood":
+		out.append(ActionHold.make(&"hood", ActionHold.USE, "закрыть кожух" if is_hood_open() else "открыть кожух мотора", 0.0, "", it))
+	elif is_hood_open() and (part in UNDER_HOOD or part == Part.RADIATOR):
+		out.append(ActionHold.make(&"hood", ActionHold.USE, "закрыть кожух", 0.0, "", it))
+	out.append(_detach_action(player, it, part, ActionHold.USE))
+	return out
+
+
+func _door_action(it: Interactable) -> Dictionary:
+	return ActionHold.make(&"door", ActionHold.USE, "закрыть дверь" if is_door_open(it.index) else "открыть дверь", 0.0, "", it)
+
+
+func _detach_action(player: Node, it: Interactable, part: int, key: StringName) -> Dictionary:
+	var what: String = UNITS[part - Part.ENGINE][0] if is_unit(part) else "колесо" if is_wheel(part) else "кожух" if part == Part.COVER else "дверь"
+	return ActionHold.make(&"detach", key, "снять %s%s" % [what, " (руки заняты, ляжет рядом)" if player.net_held else ""],
+			work_time(part), work_blocked(part), it)
+
+
+func _attach_action(player: Node, it: Interactable, part: int) -> Dictionary:
+	return ActionHold.make(&"attach", ActionHold.HANDS, "поставить %s" % player.net_held.display_name, work_time(part), work_blocked(part), it)
+
+
+## Сколько снимать или ставить деталь, с.
+static func work_time(part: int) -> float:
+	if is_unit(part):
+		return ActionHold.TIME[["motor", "radiator", "battery", "belt", "tank"][part - Part.ENGINE]]
+	return ActionHold.TIME["cover" if part == Part.COVER else "wheel" if is_wheel(part) else "door"]
 
 
 func _held_fits(player: Node, slot: int) -> bool:
 	return player.net_held is CarPart and part_fits(player.net_held.net_part, slot)
 
 
-## F — снять деталь.
-func detach(player: Node, it: Interactable) -> void:
-	var part := part_of(it)
-	if part >= 0 and has_part(part):
-		request_detach(part, player.player_id())
-		if part == Part.COVER:
-			player.grab_detached(self, part)
-
-
-func interact(player: Node, it: Interactable, alt: bool) -> void:
-	var part := part_of(it)
-	if not alt and part >= 0 and not has_part(part) and _held_fits(player, part):
-		if part_blocked(part) != "":
-			return
-		player.install_held(self, part)
-		return
-	match it.action:
+func perform(player: Node, it: Interactable, id: StringName) -> void:
+	match id:
+		&"attach":
+			player.install_held(self, part_of(it))
+		&"detach":
+			request_detach(part_of(it), player.player_id())
+		&"tire":
+			request_tire(it.index, player.player_id())
 		&"hood":
-			if alt:
-				request_door(HOOD, not is_hood_open())
-		&"unit":
-			if alt and is_hood_open() and (part in UNDER_HOOD or part == Part.RADIATOR):
-				request_door(HOOD, false)
+			request_door(HOOD, not is_hood_open())
 		&"door":
-			if alt and not has_part(part):
-				return
-			if alt or not is_door_open(it.index):
-				request_door(it.index, not is_door_open(it.index))
-			elif player.is_in_vehicle(self):
-				player.exit_vehicle(door_outside_world(it.index))
-			elif it.param >= 0:
-				player.request_seat(self, it.param)
-			else:
-				player.enter_vehicle(self, door_inside_local(it.index))
-		&"seat":
-			if net_seats[it.index] == 0:
-				player.request_seat(self, it.index)
+			request_door(it.index, not is_door_open(it.index))
+		&"leave":
+			player.exit_vehicle(door_outside_world(it.index))
+		&"enter":
+			player.enter_vehicle(self, door_inside_local(it.index))
+		&"sit":
+			player.request_seat(self, it.param if it.action == &"door" else it.index)
+
+
+## Действия водителя, которым не нужен прицел. Пустой текст — подсказки нет, но при нажатии придёт причина.
+func driver_actions() -> Array:
+	var engine: Dictionary
+	if engine_on:
+		var fast := absf(speed) * 3.6 > STOP_ENGINE_KMH
+		engine = ActionHold.make(&"engine", ActionHold.HANDS, "" if fast else "заглушить мотор", 0.0, "Мотор глушат почти на месте" if fast else "")
+	else:
+		var lost := missing_for_engine()
+		engine = ActionHold.make(&"engine", ActionHold.HANDS, "" if lost else "завести мотор", ActionHold.TIME.engine, "Мотор не заведётся: нет %s" % lost if lost else "")
+	return [engine, ActionHold.make(&"respawn", &"respawn", "", ActionHold.TIME.rescue), ActionHold.make(&"reset_mud", &"reset_mud", "", ActionHold.TIME.rescue)]
+
+
+func perform_driver(id: StringName) -> void:
+	match id:
+		&"engine":
+			request_engine(not engine_on)
+		&"respawn":
+			if sync.has_authority():
+				respawn()
+		&"reset_mud":
+			Fusion.rpc(rpc_mud_reset, Net.local_id())
+			rpc_mud_reset(0)
 
 
 # ---------------------------------------------------------------- Владение
@@ -655,30 +905,30 @@ func _cleanup_seats() -> void:
 func _driver_input() -> Vector3:
 	if net_seats[0] == 0 or net_seats[0] != Net.local_id():
 		return Vector3(0, 0, 1)
+	var turn := Input.get_axis(&"steer_left", &"steer_right") if has_part(Part.STEERING_WHEEL) else 0.0
+	return Vector3(_pedals(), turn, Input.get_action_strength(&"handbrake"))
+
+
+## W без Shift — не полный газ, с Ctrl — ползучий.
+func _pedals() -> float:
 	var gas := Input.get_axis(&"brake_reverse", &"throttle")
 	if Input.is_action_pressed(&"crawl"):
 		gas *= crawl_throttle
-	var turn := Input.get_axis(&"steer_left", &"steer_right") if has_part(Part.STEERING_WHEEL) else 0.0
-	return Vector3(gas, turn, Input.get_action_strength(&"handbrake"))
+	elif not Input.is_action_pressed(&"boost") and (gas > 0.0) == (gear >= 0):
+		gas *= cruise_throttle  # только газ: тормозят всегда в полную силу
+	return gas
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not sync.has_authority() or net_seats[0] == 0 or net_seats[0] != Net.local_id():
 		return
 	if event.is_action_pressed(&"toggle_4wd"):
-		if Net.local_player and Net.local_player.cab_focus() != &"":
-			return  # водитель смотрит на кожух или агрегат: F его снимает
 		four_wheel_drive = not four_wheel_drive
 	elif event.is_action_pressed(&"toggle_low"):
 		if not set_low_range(not low_range):
 			_send_note(Net.local_id(), "Пониженная включается только почти на месте")
 	elif event.is_action_pressed(&"toggle_lock"):
 		diff_lock = not diff_lock
-	elif event.is_action_pressed(&"respawn"):
-		respawn()
-	elif event.is_action_pressed(&"reset_mud"):
-		Fusion.rpc(rpc_mud_reset, Net.local_id())
-		rpc_mud_reset(0)
 
 
 ## Строка для водителя: скорость, передача и что включено.
@@ -686,8 +936,10 @@ func dash_text() -> String:
 	var g: String = {-1: "R", 0: "N"}.get(gear, str(gear))
 	if missing_for_engine() != "":
 		return "Мотор не работает: нет %s" % missing_for_engine()
+	if not engine_on:
+		return "%d км/ч   мотор заглушен" % roundi(absf(speed) * 3.6) + tires_text()
 	return "%d км/ч   передача %s   %s%s%s" % [roundi(absf(speed) * 3.6), g, "4×4" if four_wheel_drive else "4×2",
-		"   пониженная" if low_range else "", "   блокировка" if diff_lock else ""]
+		"   пониженная" if low_range else "", "   блокировка" if diff_lock else ""] + tires_text()
 
 
 ## Ремень бежит, а вентилятор крутится, пока работает мотор. Только вид, по сети ничего не шлём:
@@ -737,12 +989,12 @@ func _receive(delta: float) -> void:
 		travel[i] = lerpf(travel[i], ((net_travel >> (i * 8)) & 255) / 255.0 * 0.5 - 0.25, k)
 		var w := ((net_omega >> (i * 8)) & 255) / 127.0 - 1.0
 		omega[i] = lerpf(omega[i], signf(w) * w * w * 120.0, k)
-		slip_speed[i] = omega[i] * wheel_radius - speed
+		slip_speed[i] = omega[i] * _radius(i) - speed
 		on_ground[i] = 1 if travel[i] > 0.02 - travel_droop[i >> 1] else 0
 		var hub := xf * (_hub[i] + Vector3.UP * travel[i])
 		sink[i] = 0.0
 		if mud and mud.contains(hub):
-			sink[i] = maxf(mud.rest(hub.x, hub.z) - (hub.y - wheel_radius), 0.0)
+			sink[i] = maxf(mud.rest(hub.x, hub.z) - (hub.y - _radius(i)), 0.0)
 
 
 # ---------------------------------------------------------------- Грязь по сети

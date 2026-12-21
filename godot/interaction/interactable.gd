@@ -1,11 +1,11 @@
 class_name Interactable
 extends Area3D
 ## Точка взаимодействия (дверь, сиденье, предмет, другой игрок).
-## Сама ничего не меняет: передаёт нажатие обработчику (target),
+## Сама ничего не меняет: спрашивает у обработчика (target), что можно сделать, и передаёт ему выбранное,
 ## а тот уже решает, кого спросить по сети.
 ## Обработчик реализует:
-##   get_prompt_for(player, interactable) -> String
-##   interact(player, interactable, alt: bool)
+##   get_actions(player, interactable) -> Array   словари из action_hold.gd, make()
+##   perform(player, interactable, id: StringName)
 
 @export var action: StringName = &"use"
 ## Номер двери, сиденья или детали у обработчика.
@@ -13,7 +13,6 @@ extends Area3D
 ## Доп. параметр. Для двери: номер сиденья, куда она ведёт сразу (-1 — в салон).
 @export var param := -1
 @export var target_path: NodePath = ^".."
-@export var prompt := "E — использовать"
 
 
 func _ready() -> void:
@@ -26,14 +25,12 @@ func get_target() -> Node:
 	return get_node_or_null(target_path)
 
 
-func get_prompt(player: Node) -> String:
+func get_actions(player: Node) -> Array:
 	var t := get_target()
-	if t and t.has_method("get_prompt_for"):
-		return t.get_prompt_for(player, self)
-	return prompt
+	return t.get_actions(player, self) if t and t.has_method("get_actions") else []
 
 
-func interact(player: Node, alt: bool) -> void:
+func perform(player: Node, id: StringName) -> void:
 	var t := get_target()
-	if t and t.has_method("interact"):
-		t.interact(player, self, alt)
+	if t and t.has_method("perform"):
+		t.perform(player, self, id)

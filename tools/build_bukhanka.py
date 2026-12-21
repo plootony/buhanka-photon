@@ -153,7 +153,9 @@ groups.update({n: [] for n in CHASSIS})
 groups.update({"Door%d" % i: [] for i in DOORS})
 for o in objs:
     src = o["src"]
-    if src == "Wheel":
+    if src == "glass.L":              # стекло прибора: в исходнике висит в воздухе над рулём
+        bpy.data.objects.remove(o)
+    elif src == "Wheel":
         for p in split(o):
             lo, hi = bounds(p)
             c = (lo + hi) / 2
