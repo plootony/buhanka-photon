@@ -4,6 +4,7 @@ uniform sampler2D field : filter_linear, repeat_disable;
 uniform sampler2D floor_map : filter_linear, repeat_disable;
 uniform float cell = 0.1;
 uniform float water_level = -0.25;
+uniform float gain = 2.2; // без теней и SSAO исходный цвет почти чёрный; в ultra меньше
 varying vec3 world;
 varying vec2 tex;
 
@@ -47,7 +48,7 @@ void fragment() {
 	vec3 crust = mix(vec3(0.060, 0.040, 0.025), vec3(0.098, 0.068, 0.043), noise(world.xz * 0.6));
 	vec3 slop = vec3(0.036, 0.023, 0.014);
 	vec3 c = mix(crust, slop, clamp(f.g * 1.2 + wet * 0.5, 0.0, 1.0));
-	ALBEDO = c * 2.2 * (0.75 + 0.5 * mix(0.5, c0, near));  // ×2.2: без теней и SSAO исходный цвет почти чёрный
+	ALBEDO = c * gain * (0.75 + 0.5 * mix(0.5, c0, near));
 	ROUGHNESS = mix(mix(0.58, 0.34, f.g), 0.16, wet);
 	SPECULAR = 0.12 + 0.25 * wet;  // больше — и небо в отражении красит грязь в синий
 }

@@ -5,3 +5,7 @@
 .godot/
 __pycache__/
 *.tmp
+# Полные модели для графики ultra: собираются из MODELS
+/godot/vehicle/model_ultra/
+# Выбранная графика, её пишет игра (autoload/gfx.gd)
+/godot/override.cfg

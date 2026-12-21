@@ -12,6 +12,7 @@ const BarrelScene := preload("res://props/barrel.tscn")
 @onready var room_edit: LineEdit = $HUD/Menu/Room
 @onready var nick_edit: LineEdit = $HUD/Menu/Nick
 @onready var bot_check: CheckBox = $HUD/Menu/Bot
+@onready var graphics_button: Button = $HUD/Menu/Graphics
 @onready var start_button: Button = $HUD/Menu/Start
 @onready var status_label: Label = $HUD/Menu/Status
 @onready var spawn_points: Node3D = $SpawnPoints
@@ -25,9 +26,19 @@ func _ready() -> void:
 	spawner.add_spawnable_scene(CanisterScene)
 	spawner.add_spawnable_scene(PartScene)
 	spawner.add_spawnable_scene(BarrelScene)
+	Gfx.setup_world(($WorldEnvironment as WorldEnvironment).environment, $Sun)
+	graphics_button.text = "Графика: %s  (сменить на %s)" % (["ultra", "potato"] if Gfx.ultra else ["potato", "ultra"])
+	graphics_button.pressed.connect(_on_graphics_pressed)
+	if Gfx.ultra and not Gfx.has_full_models():
+		status_label.text = "Полные модели не собраны, показываю лёгкие"
 	start_button.pressed.connect(_on_start_pressed)
 	Net.session_started.connect(_on_session_started)
 	Net.session_failed.connect(_on_session_failed)
+
+
+func _on_graphics_pressed() -> void:
+	var error := Gfx.switch_to(not Gfx.ultra)
+	status_label.text = "Перезапуск..." if error == "" else "Ошибка: %s" % error
 
 
 func _on_start_pressed() -> void:

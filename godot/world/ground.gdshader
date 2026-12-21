@@ -1,5 +1,6 @@
 shader_type spatial;
 // Цвет земли по каналам вершин: R дорога, G грунт, B грязь. Шум считается от мировых координат.
+uniform float gain = 1.6; // без теней и SSAO земля иначе темнее нужного; в ultra меньше
 varying vec3 world;
 
 float hash(vec2 p) {
@@ -28,7 +29,7 @@ void fragment() {
 	// Метки через 10 м на дороге помогают чувствовать скорость
 	float mark = step(0.97, fract(world.z / 10.0)) * step(abs(world.x), 3.6) * COLOR.r;
 	c = mix(c * (0.72 + 0.56 * fine), vec3(0.7), mark * 0.6);
-	ALBEDO = c * 1.6;
+	ALBEDO = c * gain;
 	ROUGHNESS = mix(0.95, 0.35, COLOR.b);
 	SPECULAR = 0.1;
 }

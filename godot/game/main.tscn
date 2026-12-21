@@ -89,6 +89,9 @@ placeholder_text = "Ник"
 [node name="Bot" type="CheckBox" parent="HUD/Menu"]
 text = "Автотест езды (бот)"
 
+[node name="Graphics" type="Button" parent="HUD/Menu"]
+text = "Графика"
+
 [node name="Start" type="Button" parent="HUD/Menu"]
 text = "Подключиться"
 

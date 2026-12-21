@@ -419,6 +419,8 @@ func _build_view() -> void:
 	mat.set_shader_parameter("floor_map", ImageTexture.create_from_image(floor_image))
 	mat.set_shader_parameter("cell", cell)
 	mat.set_shader_parameter("water_level", water_level)
+	if Gfx.ultra:
+		mat.set_shader_parameter("gain", 1.3)
 	mesh.material = mat
 	var view := MeshInstance3D.new()
 	view.mesh = mesh

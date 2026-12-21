@@ -9,10 +9,10 @@ import bpy, bmesh, os, sys, math
 from mathutils import Matrix, Vector
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "godot", "vehicle", "model", "units.glb")
 TEX = os.path.join(ROOT, "tools", "textures")
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 FULL = "full" in ARGS
+OUT = os.path.join(ROOT, "godot", "vehicle", "model_ultra" if FULL else "model", "units.glb")  # полная — для графики ultra
 SIZE = 2048 if FULL else 1024
 PICTURE = next((x for x in ARGS if x.endswith(".png")), None)
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -520,6 +520,7 @@ for o in SKIN:
 used = sum(p.area for o in SKIN for p in o.data.polygons)
 print("Текстура", SIZE, "поверхность %.2f м2" % used)
 
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
 bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_yup=True, export_animations=False)
 
 # Картинка всех деталей для проверки

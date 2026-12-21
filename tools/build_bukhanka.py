@@ -1,7 +1,7 @@
 """Режет исходную модель УАЗ-452 на части для игры и сохраняет один GLB.
 
   blender -b --factory-startup -P tools/build_bukhanka.py -- potato   (слабый ПК)
-  blender -b --factory-startup -P tools/build_bukhanka.py -- full     (исходное качество)
+  blender -b --factory-startup -P tools/build_bukhanka.py -- full     (исходное качество, для ultra)
 
 Части в GLB: Body, SteeringWheel, Wheel, Door0..Door4 и ходовая (мосты, ступицы, рессоры, карданы).
 Центр машины — X=0, вперёд — +Z (оси Godot). У дверей начало координат на петлях,
@@ -13,9 +13,10 @@ from mathutils import Vector, Matrix
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "MODELS", "uaz_452_bukhanka.glb")
-OUT = os.path.join(ROOT, "godot", "vehicle", "model", "bukhanka.glb")
 MODE = sys.argv[-1] if sys.argv[-1] in ("potato", "full") else "potato"
 POTATO = MODE == "potato"
+# Полная модель лежит отдельно от лёгкой: её берёт только графика ultra (autoload/gfx.gd), в git её нет.
+OUT = os.path.join(ROOT, "godot", "vehicle", "model" if POTATO else "model_ultra", "bukhanka.glb")
 CX = -0.77  # центр исходной модели по X
 
 # Здесь оси Blender: X — влево, Y — назад, Z — вверх, X уже отцентрован.
@@ -39,10 +40,15 @@ EYE, LEAF_LOW = 0.576, 0.4415           # высота ушек рессоры �
 CHASSIS_SOURCES = ("Chassis1.L", "Chassis.L", "Chassis2.L", "Chassis16.L", "Chassis11.L",
                    "Chassis6.L", "Chassis5.L", "Chassis4.L")
 
-# Кожух мотора с рычагами на нём и бензобак — отдельные детали.
-HOOD_SOURCES = ("engine", "Gearshift.L", "Lever_2.L")
+# Из кожуха мотора вырезаем верх: это крышка, её передний край поднимается, шарнир сзади.
+# Борта проёма и полка с рычагами остаются на кузове. Рычаги сдвигаем вперёд, чтобы они стояли за проёмом.
+HOOD_SOURCE = "engine"
+LEVER_SOURCES = ("Gearshift.L", "Lever_2.L")
+LEVER_SHIFT = 0.10
+# Границы крышки в осях игры: z спереди (за ремнём и вентилятором), z сзади, высота бортов.
+HOOD_CUT, HOOD_BACK, HOOD_LOW = 1.46, 0.715, 0.98
 TANK_SOURCES = ("Chassis15.L", "Chassis14.L")
-HOOD_HINGE = Vector((-0.40, 0.0, 0.80))   # правый край кожуха, по нему он откидывается
+HOOD_HINGE = Vector((0.0, -HOOD_BACK, 1.12))   # задний верхний край крышки
 # Проёмы в полу под кожухом (x от, x до, z от, z до в осях игры): мотор и радиатор.
 FLOOR_HOLES = ((-0.26, 0.26, 0.74, 1.47), (-0.26, 0.26, 1.83, 1.955))
 
@@ -118,6 +124,29 @@ def cut_floor(o):
     bm.free()
 
 
+def cut_hood(o):
+    """Вырезает из кожуха крышку над мотором и возвращает (крышка, остальное)."""
+    rest = o.copy()
+    rest.data = o.data.copy()
+    bpy.context.collection.objects.link(rest)
+    for part, lid in ((o, True), (rest, False)):
+        bm = bmesh.new()
+        bm.from_mesh(part.data)
+        for co, no in (((0, -HOOD_CUT, 0), (0, 1, 0)), ((0, -HOOD_BACK, 0), (0, 1, 0)), ((0, 0, HOOD_LOW), (0, 0, 1))):
+            bmesh.ops.bisect_plane(bm, geom=bm.faces[:] + bm.edges[:] + bm.verts[:], plane_co=co, plane_no=no, dist=1e-5)
+        def in_lid(f):
+            c = f.calc_center_median()
+            return HOOD_BACK < -c.y < HOOD_CUT and c.z > HOOD_LOW
+        bmesh.ops.delete(bm, geom=[f for f in bm.faces if in_lid(f) != lid], context="FACES")
+        # Изнанка: материал односторонний, а поднятую крышку видно с обеих сторон.
+        back = bmesh.ops.duplicate(bm, geom=bm.faces[:])["geom"]
+        bmesh.ops.reverse_faces(bm, faces=[g for g in back if isinstance(g, bmesh.types.BMFace)])
+        bm.to_mesh(part.data)
+        bm.free()
+        part["whole"] = True                     # не упрощать: иначе разойдётся шов
+    return o, rest
+
+
 groups = {"Body": [], "SteeringWheel": [], "Wheel": [], "Hood": []}
 CHASSIS = ("Axle_F", "Axle_R", "Hub_FL", "Hub_FR", "SpringF_L", "SpringF_R", "LeafR_L", "LeafR_R", "PropF", "PropR")
 groups.update({n: [] for n in CHASSIS})
@@ -153,8 +182,13 @@ for o in objs:
             elif src == "Chassis4.L":
                 to = "PropF" if c.y < -0.1 else "PropR"
             groups[to].append(p)
-    elif src in HOOD_SOURCES:
-        groups["Hood"].append(o)
+    elif src == HOOD_SOURCE:
+        lid, rest = cut_hood(o)
+        groups["Hood"].append(lid)
+        groups["Body"].append(rest)
+    elif src in LEVER_SOURCES:
+        o.data.transform(Matrix.Translation((0, -LEVER_SHIFT, 0)))
+        groups["Body"].append(o)
     elif src in TANK_SOURCES:
         bpy.data.objects.remove(o)               # бак по чертежу делает build_units.py
     elif src == "Flor.L":
@@ -220,7 +254,7 @@ for name, lst in groups.items():
             # Крупным панелям оставляем больше, мелочь (болты, тумблеры) режем сильно.
             lo, hi = bounds(p)
             size = (hi - lo).length
-            keep = 1.0 if n < 60 else max(0.06, min(1.0, 0.45 if size > 1.0 else 0.15 if size > 0.3 else 0.08))
+            keep = 1.0 if n < 60 or "whole" in p else max(0.06, min(1.0, 0.45 if size > 1.0 else 0.15 if size > 0.3 else 0.08))
             if keep < 1.0:
                 md = p.modifiers.new("d", "DECIMATE")
                 md.ratio = keep

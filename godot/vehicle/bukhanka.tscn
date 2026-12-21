@@ -31,7 +31,7 @@
 [ext_resource type="ArrayMesh" path="res://vehicle/model/door4.res" id="m_door4"]
 
 [sub_resource type="BoxShape3D" id="Shape_hood_use"]
-size = Vector3(0.56, 0.34, 1.26)
+size = Vector3(0.56, 0.24, 0.76)
 
 [sub_resource type="BoxShape3D" id="Shape_use_engine"]
 size = Vector3(0.5, 0.36, 0.58)
@@ -519,18 +519,18 @@ target_path = NodePath("../..")
 shape = SubResource("Shape_wheel_use")
 
 [node name="Hood" type="Node3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.4, 0.8, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.12, 0.715)
 
 [node name="Mesh" type="MeshInstance3D" parent="Hood"]
 mesh = ExtResource("m_hood")
 
-[node name="HoodUse" type="Area3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.96, 1.33)
+[node name="HoodUse" type="Area3D" parent="Hood"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.02, 0.38)
 script = ExtResource("2_use")
 action = &"hood"
-target_path = NodePath("..")
+target_path = NodePath("../..")
 
-[node name="Shape" type="CollisionShape3D" parent="HoodUse"]
+[node name="Shape" type="CollisionShape3D" parent="Hood/HoodUse"]
 shape = SubResource("Shape_hood_use")
 
 [node name="Units" type="Node3D" parent="."]

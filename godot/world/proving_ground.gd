@@ -174,6 +174,8 @@ func _build_mesh(heights: PackedFloat32Array) -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://world/ground.gdshader")
+	if Gfx.ultra:
+		mat.set_shader_parameter("gain", 0.95)
 	mesh.surface_set_material(0, mat)
 	var node := MeshInstance3D.new()
 	node.mesh = mesh

@@ -107,7 +107,7 @@ func _make_spray() -> GPUParticles3D:
 	mat.metallic_specular = 0.1
 	blob.material = mat
 	var p := GPUParticles3D.new()
-	p.amount = 200
+	p.amount = 800 if Gfx.ultra else 200
 	p.lifetime = 1.1
 	p.local_coords = false
 	p.process_material = m

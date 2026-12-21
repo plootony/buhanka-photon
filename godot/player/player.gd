@@ -71,6 +71,9 @@ var _focus: Interactable = null
 var _pending_bus: Bukhanka = null
 var _pending_seat := -1
 var _pending_timer := 0.0
+var _grab_bus: Bukhanka = null  ## с какой машины только что сняли деталь, чтобы взять её сразу в руки
+var _grab_part := -1
+var _grab_timer := 0.0
 var _install_timer := 0.0   ## ждём, пока владелец машины подтвердит установку детали
 
 
@@ -113,7 +116,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed(&"interact_alt"):
 		_use(true)
 	elif event.is_action_pressed(&"detach"):
-		if _focus and net_seat < 0:
+		if _focus and (net_seat < 0 or cab_focus() != &""):
 			var t := _focus.get_target()
 			if t and t.has_method("detach"):
 				t.detach(self, _focus)
@@ -146,6 +149,17 @@ func is_in_vehicle(bus: Node = null) -> bool:
 
 func player_id() -> int:
 	return sync.get_owner_id()
+
+
+## Что из моторного отсека под взглядом у сидящего в кабине: &"hood", &"unit" или пусто.
+## Только на стоящей машине: на ходу F и E у водителя значат другое.
+func cab_focus() -> StringName:
+	var bus := vehicle()
+	if bus == null or not Bukhanka.CAB_SEAT_EXIT_DOOR.has(net_seat) or absf(bus.speed) > 1.0:
+		return &""
+	if _focus == null or _focus.get_target() != bus or _focus.action not in [&"hood", &"unit"]:
+		return &""
+	return _focus.action
 
 
 func is_holding() -> bool:
@@ -213,6 +227,29 @@ func install_held(bus: Bukhanka, slot: int) -> void:
 	bus.request_attach(slot, net_held.net_part, player_id())
 
 
+## Взять снятую деталь сразу в руки, как только она появится. Если руки заняты, она останется лежать.
+func grab_detached(bus: Bukhanka, part: int) -> void:
+	if net_held == null:
+		_grab_bus = bus
+		_grab_part = part
+		_grab_timer = 2.0
+
+
+func _grab_tick(delta: float) -> void:
+	if _grab_timer <= 0.0:
+		return
+	_grab_timer -= delta
+	if not is_instance_valid(_grab_bus) or net_held != null:
+		_grab_timer = 0.0
+		return
+	for item in get_tree().get_nodes_in_group(&"items"):
+		if item is CarPart and item.net_part == _grab_part and not is_instance_valid(item.net_holder) \
+				and item.global_position.distance_to(_grab_bus.global_position) < 4.0:
+			_grab_timer = 0.0
+			item.interact(self, null, false)
+			return
+
+
 func on_attach_result(ok: bool) -> void:
 	_install_timer = 0.0
 	if not ok:
@@ -250,6 +287,7 @@ func rpc_tap_shoulder(from_name: String) -> void:
 func _local_tick(delta: float) -> void:
 	var bus := vehicle()
 	_install_timer = maxf(_install_timer - delta, 0.0)
+	_grab_tick(delta)
 	_resolve_pending_seat(delta)
 	_check_seat_still_mine()
 	if net_seat >= 0 and bus:
@@ -326,11 +364,12 @@ func _check_seat_still_mine() -> void:
 
 
 func _use(alt: bool) -> void:
-	if net_seat >= 0 and not alt:
-		stand_up()
-		return
 	if _install_timer > 0.0:
 		return  # деталь как раз ставится, не даём её бросить или передать
+	# С места в кабине E ставит агрегат из рук, во всех других случаях встаём.
+	if net_seat >= 0 and not alt and not _can_install_seated():
+		stand_up()
+		return
 	if net_held != null and _focus == null and not alt:
 		net_held.drop(self)
 		return
@@ -338,11 +377,19 @@ func _use(alt: bool) -> void:
 		_focus.interact(self, alt)
 
 
+func _can_install_seated() -> bool:
+	return cab_focus() != &"" and vehicle().slot_free_for(self, _focus)
+
+
 func _update_focus() -> void:
 	var hit := ray.get_collider() if ray.is_colliding() else null
 	_focus = hit as Interactable
 	var text := ""
-	if net_seat >= 0:
+	if cab_focus() != &"":
+		text = _focus.get_prompt(self)
+		if not _can_install_seated():
+			text += "\nE — выйти"
+	elif net_seat >= 0:
 		text = "E — встать" if net_seat != 0 else "%s\nF — полный привод, G — пониженная, H — блокировка, T — поставить на колёса, E — выйти" % vehicle().dash_text()
 	elif _focus:
 		text = _focus.get_prompt(self)

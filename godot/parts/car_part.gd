@@ -1,6 +1,6 @@
 class_name CarPart
 extends PickupItem
-## Снятая с машины деталь (колесо, дверь или агрегат). Носится, бросается и передаётся как любой предмет,
+## Снятая с машины деталь (колесо, дверь, агрегат или кожух мотора). Носится, бросается и передаётся как любой предмет,
 ## а на пустое место машины ставится по E. Вид и коллизия зависят от net_part.
 
 const WHEEL_MESH := preload("res://vehicle/model/wheel.res")
@@ -17,6 +17,7 @@ const UNIT_MESHES: Array[Mesh] = [
 	preload("res://vehicle/model/fueltank.res"),
 ]
 
+const COVER_MESH := preload("res://vehicle/model/hood.res")
 const FAN_MESH := preload("res://vehicle/model/fan.res")
 
 ## Номер из Bukhanka.Part. Задаётся при спавне и больше не меняется.
@@ -29,6 +30,9 @@ var net_part := -1:
 			_build()
 
 
+var _light_mesh: Mesh  ## по ней размеры, даже если показана полная модель
+
+
 func _ready() -> void:
 	super()
 	_build()
@@ -39,15 +43,17 @@ func _build() -> void:
 		return
 	var wheel := Bukhanka.is_wheel(net_part)
 	var unit := net_part - Bukhanka.Part.ENGINE if Bukhanka.is_unit(net_part) else -1
-	var mesh: Mesh = WHEEL_MESH if wheel else UNIT_MESHES[unit] if unit >= 0 else DOOR_MESHES[net_part - Bukhanka.Part.DOOR_0]
+	var cover := net_part == Bukhanka.Part.COVER
+	var mesh: Mesh = COVER_MESH if cover else WHEEL_MESH if wheel else UNIT_MESHES[unit] if unit >= 0 else DOOR_MESHES[net_part - Bukhanka.Part.DOOR_0]
 	var box := mesh.get_aabb()
 	var center := box.get_center()
-	display_name = "колесо" if wheel else Bukhanka.UNITS[unit][0] if unit >= 0 else "дверь"
-	mass = 37.0 if wheel else Bukhanka.UNITS[unit][2] if unit >= 0 else 25.0
-	($Mesh as MeshInstance3D).mesh = mesh
+	display_name = "кожух мотора" if cover else "колесо" if wheel else Bukhanka.UNITS[unit][0] if unit >= 0 else "дверь"
+	mass = Bukhanka.COVER_MASS if cover else 37.0 if wheel else Bukhanka.UNITS[unit][2] if unit >= 0 else 25.0
+	_light_mesh = mesh
+	($Mesh as MeshInstance3D).mesh = Gfx.mesh(mesh)
 	if net_part == Bukhanka.Part.ENGINE:
 		var fan := MeshInstance3D.new()  # на машине вентилятор крутится, поэтому он отдельной моделью
-		fan.mesh = FAN_MESH
+		fan.mesh = Gfx.mesh(FAN_MESH)
 		fan.position = Vector3(0.0, 0.0975, 0.363)
 		$Mesh.add_child(fan)
 	var solid: Shape3D
@@ -71,15 +77,15 @@ func _build() -> void:
 
 ## На какой высоте деталь стоит на полу салона.
 func rest_height(bus: Bukhanka) -> float:
-	return bus.FLOOR_Y - ($Mesh as MeshInstance3D).mesh.get_aabb().position.y
+	return bus.FLOOR_Y - _light_mesh.get_aabb().position.y
 
 
 ## Большую деталь держим перед собой ниже взгляда, чтобы она не закрывала экран.
 func held_transform(hand: Transform3D) -> Transform3D:
-	var box := ($Mesh as MeshInstance3D).mesh.get_aabb() if net_part >= 0 else AABB()
+	var box := _light_mesh.get_aabb() if net_part >= 0 else AABB()
 	var center := box.get_center()
 	# Агрегат несём ниже и дальше, чем он больше; повёрнут боком, поэтому глубина — это box.size.x.
-	var low := maxf(0.35, box.size.y / 2 + 0.12) if Bukhanka.is_unit(net_part) else 0.35
-	var far := maxf(0.45, box.size.x / 2 + 0.25) if Bukhanka.is_unit(net_part) else 0.45
+	var low := maxf(0.35, box.size.y / 2 + 0.12) if Bukhanka.is_cabin_part(net_part) else 0.35
+	var far := maxf(0.45, box.size.x / 2 + 0.25) if Bukhanka.is_cabin_part(net_part) else 0.45
 	var grip := hand * Transform3D(Basis(Vector3.UP, PI / 2), Vector3(0.0, -low, -far))
 	return grip * Transform3D(Basis.IDENTITY, -center)

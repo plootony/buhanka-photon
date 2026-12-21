@@ -26,8 +26,8 @@ const PartScene := preload("res://parts/car_part.tscn")
 ## Двери: 0 водитель, 1 пассажир, 2 боковая, 3 задняя левая, 4 задняя правая.
 enum Part { DOOR_0, DOOR_1, DOOR_2, DOOR_3, DOOR_4, WHEEL_FL, WHEEL_FR, WHEEL_RL, WHEEL_RR,
 	STEERING_WHEEL, HEADLIGHTS, ROOF_RACK, LADDER,
-	ENGINE, RADIATOR, BATTERY, BELT, FUEL_TANK }
-const ALL_PARTS := (1 << 18) - 1
+	ENGINE, RADIATOR, BATTERY, BELT, FUEL_TANK, COVER }
+const ALL_PARTS := (1 << 19) - 1
 
 ## Агрегаты по порядку Part, начиная с ENGINE: что снять, чего нет, вес в кг, где лежит в салоне после снятия.
 const UNITS := [
@@ -39,11 +39,14 @@ const UNITS := [
 ]
 ## Бит кожуха мотора в net_doors: открывается той же просьбой, что и дверь.
 const HOOD := DOOR_COUNT
-const HOOD_ANGLE := 95.0
-## До чего добираются только через открытый кожух.
+const HOOD_ANGLE := 80.0 ## Шарнир сзади, вверх поднимается передний край
+## Сам кожух (Part.COVER) тоже снимается: вес в кг и где лежит в салоне, если руки заняты.
+const COVER_MASS := 6.0
+const COVER_SPOT := Vector2(0.0, -1.3)
+## До чего добираются только через открытый или снятый кожух.
 const UNDER_HOOD: Array[int] = [Part.ENGINE, Part.BELT]
 ## Как далеко от середины машины ставим снятое снаружи, м: мимо колеса и не друг на друга.
-const OUTSIDE_X := {Part.ENGINE: 1.5, Part.BELT: 2.05, Part.BATTERY: 2.05}
+const OUTSIDE_X := {Part.ENGINE: 1.5, Part.BELT: 2.05, Part.BATTERY: 2.05, Part.COVER: 1.5}
 ## Радиусы шкивов коленвала и помпы, м: от них скорость ремня и вентилятора.
 const CRANK_PULLEY := 0.068
 const PUMP_PULLEY := 0.072
@@ -70,7 +73,7 @@ const CARGO_POS := Vector3(0, 0.9, -1.01)
 @onready var fan: Node3D = $Units/Engine/Fan
 @onready var belt: MeshInstance3D = $Units/Belt
 @onready var hood: Node3D = $Hood
-@onready var hood_use: Area3D = $HoodUse
+@onready var hood_use: Area3D = $Hood/HoodUse
 @onready var door_uses: Node3D = $DoorUses
 @onready var stands: Node3D = $Stands
 @onready var wheels: Array[MeshInstance3D] = [$Chassis/Wheel_FL, $Chassis/Wheel_FR, $Chassis/Wheel_RL, $Chassis/Wheel_RR]
@@ -121,8 +124,10 @@ func _ready() -> void:
 		_door_base.append((doors.get_child(i) as Node3D).transform)
 	_belt_material.shader = preload("res://vehicle/belt.gdshader")
 	belt.material_override = _belt_material
+	Gfx.upgrade(self)
+	Gfx.light_cabin(self)
 	for u: GeometryInstance3D in units.find_children("*", "GeometryInstance3D"):
-		u.visibility_range_end = 25.0  # издалека агрегатов не видно, видеокарту не нагружаем
+		u.visibility_range_end = 0.0 if Gfx.ultra else 25.0  # издалека агрегатов не видно, видеокарту не нагружаем
 	_setup_physics()
 	_build_interior()
 	_apply_parts()
@@ -168,6 +173,8 @@ func _load_tick() -> void:
 		if not has_part(Part.ENGINE + i):
 			var u := (units.get_child(i) as Node3D).position
 			items.append(Vector4(u.x, u.y, u.z, -UNITS[i][2]))
+	if not has_part(Part.COVER):
+		items.append(Vector4(hood.position.x, hood.position.y, hood.position.z, -COVER_MASS))
 	for it in get_tree().get_nodes_in_group("items"):
 		if it.net_vehicle_id == net_vid and net_vid != 0:
 			var p: Vector3 = it.net_local_pos
@@ -203,6 +210,11 @@ func has_part(p: int) -> bool:
 
 func is_hood_open() -> bool:
 	return net_doors & (1 << HOOD) != 0
+
+
+## Можно ли добраться до мотора: кожух открыт или снят.
+func is_bay_open() -> bool:
+	return is_hood_open() or not has_part(Part.COVER)
 
 
 ## Чего не хватает, чтобы мотор работал. Пусто — всё на месте.
@@ -273,7 +285,7 @@ func request_seat(seat: int, player_id: int) -> void:
 
 @rpc("any_peer")
 func rpc_door(i: int, open: bool) -> void:
-	if not sync.has_authority() or i < 0 or i > HOOD:
+	if not sync.has_authority() or i < 0 or i > HOOD or (i == HOOD and not has_part(Part.COVER)):
 		return
 	if open:
 		net_doors |= 1 << i
@@ -307,6 +319,8 @@ static func part_of(it: Interactable) -> int:
 			return Part.WHEEL_FL + it.index
 		&"unit":
 			return Part.ENGINE + it.index
+		&"hood":
+			return Part.COVER
 	return -1
 
 
@@ -318,14 +332,19 @@ static func is_unit(part: int) -> bool:
 	return part >= Part.ENGINE and part <= Part.FUEL_TANK
 
 
+## Агрегаты и кожух: снятые, они лежат на полу салона или на земле ровно, а не падают как дверь.
+static func is_cabin_part(part: int) -> bool:
+	return is_unit(part) or part == Part.COVER
+
+
 ## Что вообще можно снять и поставить.
 static func is_removable(part: int) -> bool:
-	return part >= 0 and (part <= Part.WHEEL_RR or is_unit(part))
+	return part >= 0 and (part <= Part.WHEEL_RR or is_cabin_part(part))
 
 
 ## Что мешает снять или поставить деталь ("" — ничего). Спрашивает и подсказка, и владелец машины.
 func part_blocked(part: int) -> String:
-	if part in UNDER_HOOD and not is_hood_open():
+	if part in UNDER_HOOD and not is_bay_open():
 		return "Сначала откройте кожух"
 	if part == Part.ENGINE and has_part(part) and has_part(Part.BELT):
 		return "Сначала снимите ремень"
@@ -343,6 +362,8 @@ static func part_fits(part: int, slot: int) -> bool:
 func part_transform(part: int) -> Transform3D:
 	if is_wheel(part):
 		return wheels[part - Part.WHEEL_FL].global_transform
+	if part == Part.COVER:
+		return hood.global_transform
 	if is_unit(part):
 		return (units.get_child(part - Part.ENGINE) as Node3D).global_transform
 	return (doors.get_child(part - Part.DOOR_0) as Node3D).global_transform
@@ -379,7 +400,7 @@ func rpc_detach(part: int, player_id: int) -> void:
 	# Выносим деталь наружу, чтобы она не появилась внутри кузова.
 	var who := Net.player_by_id(player_id)
 	var side := to_local(xf.origin).x
-	if part in UNDER_HOOD and who:
+	if (part in UNDER_HOOD or part == Part.COVER) and who:
 		side = to_local(who.global_position).x  # из середины машины — на сторону того, кто снимал
 	var out := global_basis.x * (1.0 if side >= 0.0 else -1.0) * 0.45
 	if part == Part.DOOR_3 or part == Part.DOOR_4:
@@ -397,16 +418,18 @@ func rpc_detach(part: int, player_id: int) -> void:
 	net_parts &= ~(1 << part)
 	if part <= Part.DOOR_4:
 		net_doors &= ~(1 << (part - Part.DOOR_0))
+	if part == Part.COVER:
+		net_doors &= ~(1 << HOOD)
 	# Задаём после spawn(), как в примерах Photon: через pre_spawn_function значения не доходят.
 	var item: CarPart = spawner.spawn(PartScene)
 	item.net_part = part
-	if is_unit(part):  # ставим у земли, иначе тяжёлое падает и заваливается набок
+	if is_cabin_part(part):  # ставим у земли, иначе тяжёлое падает и заваливается набок
 		xf = global_transform.orthonormalized() * Transform3D(Basis.IDENTITY, to_local(xf.origin))
 		xf.origin += global_basis.y * (item.rest_height(self) - FLOOR_Y + 0.08 - to_local(xf.origin).y)
 	item.global_transform = xf
-	if is_unit(part) and who and who.is_in_vehicle(self):
+	if is_cabin_part(part) and who and who.is_in_vehicle(self):
 		# Снимали из салона: кладём на пол позади себя, дальше деталь едет с машиной.
-		var at: Vector2 = UNITS[part - Part.ENGINE][3]
+		var at: Vector2 = COVER_SPOT if part == Part.COVER else UNITS[part - Part.ENGINE][3]
 		item.net_local_pos = Vector3(at.x, item.rest_height(self), at.y)
 		item.net_local_rot = Quaternion.IDENTITY
 		item.net_vehicle = self
@@ -452,6 +475,7 @@ func _apply_parts() -> void:
 	_shown_hood = int(is_hood_open())
 	for i in UNITS.size():
 		(units.get_child(i) as Node3D).visible = has_part(Part.ENGINE + i)
+	hood.visible = has_part(Part.COVER)
 	for i in DOOR_COUNT:
 		(doors.get_child(i) as Node3D).visible = has_part(Part.DOOR_0 + i)
 	for i in WHEEL_COUNT:
@@ -461,12 +485,18 @@ func _apply_parts() -> void:
 ## Двигатель и ремень под закрытым кожухом не нащупать, а пустое место
 ## видно лучу, только когда в руках подходящая деталь: иначе оно заслоняло бы соседей.
 func _update_unit_uses() -> void:
-	# Открытый кожух закрывают из отсека: зона уходит под агрегаты, на дно.
-	hood_use.position.y = 0.45 if is_hood_open() else 0.96
+	# У поднятой крышки зона уходит за неё и к верхнему краю, чтобы не заслонять мотор.
+	hood_use.position = Vector3(0, 0.1, 0.55) if is_hood_open() else Vector3(0, -0.02, 0.38)
 	var me := Net.local_player
+	var cover := has_part(Part.COVER) or (me != null and _held_fits(me, Part.COVER))
+	hood_use.collision_layer = Net.LAYER_INTERACT if cover else 0
+	# Своё сиденье не должно перехватывать взгляд, когда с него тянутся к мотору.
+	for i in SEAT_COUNT:
+		var mine := me != null and net_seats[i] == Net.local_id()
+		(seat_marker(i).get_node(^"Use") as Area3D).collision_layer = 0 if mine else Net.LAYER_INTERACT
 	for i in UNITS.size():
 		var part := Part.ENGINE + i
-		var reach := is_hood_open() or part not in UNDER_HOOD
+		var reach := is_bay_open() or part not in UNDER_HOOD
 		var on: bool = reach and (has_part(part) or (me != null and _held_fits(me, part)))
 		(unit_uses.get_child(i) as Area3D).collision_layer = Net.LAYER_INTERACT if on else 0
 
@@ -494,7 +524,7 @@ func get_prompt_for(player: Node, it: Interactable) -> String:
 			var tail := ",  R — закрыть кожух" if is_hood_open() and (part in UNDER_HOOD or part == Part.RADIATOR) else ""
 			return ("F — снять %s" % names[0] if part_blocked(part) == "" else part_blocked(part)) + tail
 		&"hood":
-			return "R — закрыть кожух" if is_hood_open() else "R — открыть кожух мотора"
+			return "R — закрыть кожух,  F — снять" if is_hood_open() else "R — открыть кожух мотора,  F — снять"
 		&"door":
 			var open := is_door_open(it.index)
 			if not open:
@@ -512,6 +542,12 @@ func get_prompt_for(player: Node, it: Interactable) -> String:
 	return it.prompt
 
 
+## Пустое ли место под взглядом и подходит ли к нему то, что в руках.
+func slot_free_for(player: Node, it: Interactable) -> bool:
+	var part := part_of(it)
+	return part >= 0 and not has_part(part) and _held_fits(player, part)
+
+
 func _held_fits(player: Node, slot: int) -> bool:
 	return player.net_held is CarPart and part_fits(player.net_held.net_part, slot)
 
@@ -521,6 +557,8 @@ func detach(player: Node, it: Interactable) -> void:
 	var part := part_of(it)
 	if part >= 0 and has_part(part):
 		request_detach(part, player.player_id())
+		if part == Part.COVER:
+			player.grab_detached(self, part)
 
 
 func interact(player: Node, it: Interactable, alt: bool) -> void:
@@ -628,6 +666,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not sync.has_authority() or net_seats[0] == 0 or net_seats[0] != Net.local_id():
 		return
 	if event.is_action_pressed(&"toggle_4wd"):
+		if Net.local_player and Net.local_player.cab_focus() != &"":
+			return  # водитель смотрит на кожух или агрегат: F его снимает
 		four_wheel_drive = not four_wheel_drive
 	elif event.is_action_pressed(&"toggle_low"):
 		if not set_low_range(not low_range):
@@ -768,7 +808,7 @@ func _animate(delta: float) -> void:
 	if brake_pedal:
 		brake_pedal.rotation.x = -0.35 * maxf(maxf(-net_throttle, 0.0), net_brake)
 	_hood_amount = move_toward(_hood_amount, 1.0 if is_hood_open() else 0.0, delta * 2.0)
-	hood.rotation.z = deg_to_rad(HOOD_ANGLE) * _hood_amount
+	hood.rotation.x = -deg_to_rad(HOOD_ANGLE) * _hood_amount
 	for i in mini(doors.get_child_count(), DOOR_COUNT):
 		var target := 1.0 if is_door_open(i) else 0.0
 		_door_amount[i] = move_toward(_door_amount[i], target, delta * 2.5)

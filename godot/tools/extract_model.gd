@@ -3,17 +3,20 @@ extends SceneTree
 ## Запускать после tools/build_bukhanka.py и импорта проекта:
 ##   godot --headless --path godot -s res://tools/extract_model.gd
 
-const DIR := "res://vehicle/model/"
+## Лёгкие модели (potato) и полные (ultra). Полных может не быть.
+const DIRS: Array[String] = ["res://vehicle/model/", "res://vehicle/model_ultra/"]
 
 
 func _init() -> void:
-	for file: String in ["bukhanka.glb", "units.glb"]:
-		_extract(file)
+	for dir in DIRS:
+		for file: String in ["bukhanka.glb", "units.glb"]:
+			if ResourceLoader.exists(dir + file):
+				_extract(dir, file)
 	quit()
 
 
-func _extract(file: String) -> void:
-	var root := (load(DIR + file) as PackedScene).instantiate()
+func _extract(dir: String, file: String) -> void:
+	var root := (load(dir + file) as PackedScene).instantiate()
 	var mats := {}
 	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D"):
 		var mesh := mi.mesh.duplicate() as ArrayMesh
@@ -21,7 +24,7 @@ func _extract(file: String) -> void:
 			var src := mesh.surface_get_material(s)
 			var key := src.resource_name
 			if not mats.has(key):
-				var path := DIR + "mat_%s.tres" % key.to_lower()
+				var path := dir + "mat_%s.tres" % key.to_lower()
 				var m := src.duplicate() as StandardMaterial3D
 				if key == "Glass":
 					m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -31,7 +34,7 @@ func _extract(file: String) -> void:
 				ResourceSaver.save(m, path)
 				mats[key] = load(path)
 			mesh.surface_set_material(s, mats[key])
-		var out := DIR + "%s.res" % String(mi.name).to_lower()
+		var out := dir + "%s.res" % String(mi.name).to_lower()
 		var err := ResourceSaver.save(mesh, out)
 		print(out, " err=", err, " aabb=", mesh.get_aabb())
 	root.free()
