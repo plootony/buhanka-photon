@@ -1,11 +1,13 @@
 # Чужие примеры и старый проект (у него свой git)
 /SAMPLES/
-# Исходные модели, 160 МБ: слишком большие для обычного git. Нужны только для tools/build_bukhanka.py
+# Исходник манекена (fbx, 35 МБ): слишком большой для обычного git, лежит на флешке
 /MODELS/
 .godot/
 __pycache__/
 *.tmp
-# Полные модели для графики ultra: собираются из MODELS
+# Полные модели для графики ultra: собираются tools/build_*.py -- full
 /godot/vehicle/model_ultra/
+# Старая буханка с Sketchfab в полном качестве, 250 МБ: только на рабочем ПК. Лёгкая — в git, godot/compare/old
+/godot/compare/old_ultra/
 # Выбранная графика, её пишет игра (autoload/gfx.gd)
 /godot/override.cfg

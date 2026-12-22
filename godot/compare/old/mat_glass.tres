@@ -1,0 +1,11 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://compare/old/bukhanka_old_Image_6.png" id="1_3mguq"]
+
+[resource]
+resource_name = "Glass"
+transparency = 1
+cull_mode = 2
+albedo_texture = ExtResource("1_3mguq")
+roughness = 0.8
+metadata/_gltf_primary_texture_coord = 0

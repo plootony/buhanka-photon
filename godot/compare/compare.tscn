@@ -1,0 +1,248 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://compare/compare.gd" id="1_cmp"]
+[ext_resource type="PackedScene" path="res://vehicle/bukhanka.tscn" id="2_new"]
+[ext_resource type="ArrayMesh" path="res://compare/old/body.res" id="o_body"]
+[ext_resource type="ArrayMesh" path="res://compare/old/hood.res" id="o_hood"]
+[ext_resource type="ArrayMesh" path="res://compare/old/steeringwheel.res" id="o_steeringwheel"]
+[ext_resource type="ArrayMesh" path="res://compare/old/wheel.res" id="o_wheel"]
+[ext_resource type="ArrayMesh" path="res://compare/old/axle_f.res" id="o_axle_f"]
+[ext_resource type="ArrayMesh" path="res://compare/old/axle_r.res" id="o_axle_r"]
+[ext_resource type="ArrayMesh" path="res://compare/old/hub_fl.res" id="o_hub_fl"]
+[ext_resource type="ArrayMesh" path="res://compare/old/hub_fr.res" id="o_hub_fr"]
+[ext_resource type="ArrayMesh" path="res://compare/old/springf_l.res" id="o_springf_l"]
+[ext_resource type="ArrayMesh" path="res://compare/old/springf_r.res" id="o_springf_r"]
+[ext_resource type="ArrayMesh" path="res://compare/old/leafr_l.res" id="o_leafr_l"]
+[ext_resource type="ArrayMesh" path="res://compare/old/leafr_r.res" id="o_leafr_r"]
+[ext_resource type="ArrayMesh" path="res://compare/old/propf.res" id="o_propf"]
+[ext_resource type="ArrayMesh" path="res://compare/old/propr.res" id="o_propr"]
+[ext_resource type="ArrayMesh" path="res://compare/old/door0.res" id="o_door0"]
+[ext_resource type="ArrayMesh" path="res://compare/old/door1.res" id="o_door1"]
+[ext_resource type="ArrayMesh" path="res://compare/old/door2.res" id="o_door2"]
+[ext_resource type="ArrayMesh" path="res://compare/old/door3.res" id="o_door3"]
+[ext_resource type="ArrayMesh" path="res://compare/old/door4.res" id="o_door4"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/engine.res" id="u_engine"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/fan.res" id="u_fan"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/radiator.res" id="u_radiator"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/battery.res" id="u_battery"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/belt.res" id="u_belt"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/fueltank.res" id="u_fueltank"]
+
+[sub_resource type="ProceduralSkyMaterial" id="Sky_mat"]
+sky_top_color = Color(0.3, 0.45, 0.65, 1)
+sky_horizon_color = Color(0.72, 0.77, 0.8, 1)
+ground_horizon_color = Color(0.72, 0.77, 0.8, 1)
+ground_bottom_color = Color(0.25, 0.25, 0.2, 1)
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("Sky_mat")
+
+[sub_resource type="Environment" id="Env"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 3
+ambient_light_energy = 0.9
+tonemap_mode = 3
+tonemap_exposure = 1.0
+
+[sub_resource type="StandardMaterial3D" id="Ground_mat"]
+albedo_color = Color(0.42, 0.4, 0.34, 1)
+roughness = 0.95
+
+[sub_resource type="PlaneMesh" id="Ground_mesh"]
+material = SubResource("Ground_mat")
+size = Vector2(200, 200)
+
+[sub_resource type="BoxShape3D" id="Ground_shape"]
+size = Vector3(200, 1, 200)
+
+[node name="Compare" type="Node3D"]
+script = ExtResource("1_cmp")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.766, -0.413, 0.492, 0, 0.766, 0.643, -0.643, -0.492, 0.587, 0, 30, 0)
+light_color = Color(1, 0.95, 0.86, 1)
+light_energy = 1.5
+shadow_enabled = true
+
+[node name="Ground" type="StaticBody3D" parent="."]
+
+[node name="Mesh" type="MeshInstance3D" parent="Ground"]
+mesh = SubResource("Ground_mesh")
+
+[node name="Shape" type="CollisionShape3D" parent="Ground"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.5, 0)
+shape = SubResource("Ground_shape")
+
+[node name="Old" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.75, 0.0761, 0)
+
+[node name="Label" type="Label3D" parent="Old"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.9, 0)
+billboard = 1
+pixel_size = 0.004
+text = "Старая (Sketchfab)"
+font_size = 64
+outline_size = 16
+
+[node name="BodyMesh" type="MeshInstance3D" parent="Old"]
+mesh = ExtResource("o_body")
+
+[node name="Chassis" type="Node3D" parent="Old"]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, -0.0561, -0.1324)
+
+[node name="Wheel_FL" type="MeshInstance3D" parent="Old/Chassis"]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -0.76, 0.377, -1.222)
+mesh = ExtResource("o_wheel")
+
+[node name="Wheel_FR" type="MeshInstance3D" parent="Old/Chassis"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.76, 0.377, -1.222)
+mesh = ExtResource("o_wheel")
+
+[node name="Wheel_RL" type="MeshInstance3D" parent="Old/Chassis"]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -0.76, 0.377, 1.262)
+mesh = ExtResource("o_wheel")
+
+[node name="Wheel_RR" type="MeshInstance3D" parent="Old/Chassis"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.76, 0.377, 1.262)
+mesh = ExtResource("o_wheel")
+
+[node name="Axle_F" type="MeshInstance3D" parent="Old/Chassis"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.377, -1.222)
+mesh = ExtResource("o_axle_f")
+
+[node name="Axle_R" type="MeshInstance3D" parent="Old/Chassis"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.377, 1.262)
+mesh = ExtResource("o_axle_r")
+
+[node name="Hub_FL" type="MeshInstance3D" parent="Old/Chassis"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.76, 0.377, -1.222)
+mesh = ExtResource("o_hub_fl")
+
+[node name="Hub_FR" type="MeshInstance3D" parent="Old/Chassis"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.76, 0.377, -1.222)
+mesh = ExtResource("o_hub_fr")
+
+[node name="SpringF_L" type="MeshInstance3D" parent="Old/Chassis"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.399, 0.632, -1.223)
+mesh = ExtResource("o_springf_l")
+
+[node name="SpringF_R" type="MeshInstance3D" parent="Old/Chassis"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.397, 0.632, -1.223)
+mesh = ExtResource("o_springf_r")
+
+[node name="LeafR_L" type="MeshInstance3D" parent="Old/Chassis"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.544, 0.632, 1.239)
+mesh = ExtResource("o_leafr_l")
+
+[node name="LeafR_R" type="MeshInstance3D" parent="Old/Chassis"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.541, 0.632, 1.239)
+mesh = ExtResource("o_leafr_r")
+
+[node name="PropF" type="MeshInstance3D" parent="Old/Chassis"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.146, 0.5151, -0.3474)
+mesh = ExtResource("o_propf")
+
+[node name="PropR" type="MeshInstance3D" parent="Old/Chassis"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.146, 0.5151, -0.1024)
+mesh = ExtResource("o_propr")
+
+[node name="Cab" type="Node3D" parent="Old"]
+
+[node name="SteeringColumn" type="Node3D" parent="Old/Cab"]
+transform = Transform3D(1, 0, 0, 0, 0.8046, 0.5938, 0, -0.5938, 0.8046, 0.609, 1.474, 1.439)
+
+[node name="SteeringWheel" type="Node3D" parent="Old/Cab/SteeringColumn"]
+
+[node name="Mesh" type="MeshInstance3D" parent="Old/Cab/SteeringColumn/SteeringWheel"]
+transform = Transform3D(1, 0, 0, 0, 0.8046, -0.5938, 0, 0.5938, 0.8046, 0, -0.012, -0.009)
+mesh = ExtResource("o_steeringwheel")
+
+[node name="Seat0" type="Marker3D" parent="Old"]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0.6, 1.14, 1.02)
+
+[node name="Doors" type="Node3D" parent="Old"]
+
+[node name="Door0" type="Node3D" parent="Old/Doors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.95, 0.58, 1.78)
+
+[node name="Mesh" type="MeshInstance3D" parent="Old/Doors/Door0"]
+mesh = ExtResource("o_door0")
+
+[node name="Door1" type="Node3D" parent="Old/Doors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.95, 0.58, 1.78)
+
+[node name="Mesh" type="MeshInstance3D" parent="Old/Doors/Door1"]
+mesh = ExtResource("o_door1")
+
+[node name="Door2" type="Node3D" parent="Old/Doors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.95, 0.49, 0.22)
+
+[node name="Mesh" type="MeshInstance3D" parent="Old/Doors/Door2"]
+mesh = ExtResource("o_door2")
+
+[node name="Door3" type="Node3D" parent="Old/Doors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.77, 0.78, -2.33)
+
+[node name="Mesh" type="MeshInstance3D" parent="Old/Doors/Door3"]
+mesh = ExtResource("o_door3")
+
+[node name="Door4" type="Node3D" parent="Old/Doors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.77, 0.78, -2.33)
+
+[node name="Mesh" type="MeshInstance3D" parent="Old/Doors/Door4"]
+mesh = ExtResource("o_door4")
+
+[node name="Hood" type="Node3D" parent="Old"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.12, 0.715)
+
+[node name="Mesh" type="MeshInstance3D" parent="Old/Hood"]
+mesh = ExtResource("o_hood")
+
+[node name="Units" type="Node3D" parent="Old"]
+
+[node name="Engine" type="MeshInstance3D" parent="Old/Units"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.7185, 0.991)
+mesh = ExtResource("u_engine")
+
+[node name="Fan" type="MeshInstance3D" parent="Old/Units/Engine"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.0975, 0.363)
+mesh = ExtResource("u_fan")
+
+[node name="Radiator" type="MeshInstance3D" parent="Old/Units"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.727, 1.865)
+mesh = ExtResource("u_radiator")
+
+[node name="Battery" type="MeshInstance3D" parent="Old/Units"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.488, 0.897, 0.99)
+mesh = ExtResource("u_battery")
+
+[node name="Belt" type="MeshInstance3D" parent="Old/Units"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.06, 0.691, 1.354)
+mesh = ExtResource("u_belt")
+
+[node name="FuelTank" type="MeshInstance3D" parent="Old/Units"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.715, 0.683, -0.07)
+mesh = ExtResource("u_fueltank")
+
+[node name="New" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.75, 0.051, 0)
+
+[node name="Label" type="Label3D" parent="New"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.9, 0)
+billboard = 1
+pixel_size = 0.004
+text = "Новая (по чертежу)"
+font_size = 64
+outline_size = 16
+
+[node name="Bukhanka" parent="New" instance=ExtResource("2_new")]
+freeze = true
+
+[node name="Camera" type="Camera3D" parent="."]
+transform = Transform3D(0.8, 0, 0.6, 0, 1, 0, -0.6, 0, 0.8, 5, 2, 9)
+current = true
+fov = 60.0
