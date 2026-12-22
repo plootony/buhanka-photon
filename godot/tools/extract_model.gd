@@ -1,6 +1,6 @@
 extends SceneTree
 ## Достаёт из bukhanka.glb, units.glb (агрегаты) и cabin.glb (кабина) меши и материалы в отдельные файлы, на которые ссылаются сцены.
-## Запускать после tools/build_bukhanka.py и импорта проекта:
+## Запускать после tools/build_body.py (и build_units, build_cabin) и импорта проекта:
 ##   godot --headless --path godot -s res://tools/extract_model.gd
 
 ## Лёгкие модели (potato) и полные (ultra). Полных может не быть.

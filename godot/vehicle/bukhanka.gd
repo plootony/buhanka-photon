@@ -66,7 +66,7 @@ static var _interior_count := 0
 
 @onready var sync: Node = $FusionSharedReplicator
 ## Середина кузова: с 800 кг и двумя людьми впереди выходит паспортное 1260/1410 кг по осям
-const CARGO_POS := Vector3(0, 0.9, -1.01)
+const CARGO_POS := Vector3(0, 0.83, -0.85)
 @export var cargo := 0.0 ## Груз в салоне, кг (паспортный предел 800)
 @export var person_mass := 75.0 ## Вес одного игрока, кг
 @onready var seats: Node3D = $Seats

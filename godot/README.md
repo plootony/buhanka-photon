@@ -87,7 +87,8 @@ Godot 4.8 + Photon Fusion 3.0.0 (Shared Authority), GDScript. До 4 игрок�
 Панель приборов, руль, подрулевые рычаги, сиденья водителя и пассажира, коврики, рычаги КПП и раздатки, ручник — новые,
 сделаны по фото поздних машин. Их строит `tools/build_cabin.py` (около 25 с, `full` — дольше) в `vehicle/model/cabin.glb`:
 меши `cabin.res` (узел `Cab/Interior`), `steeringwheel.res` (руль) и `speedneedle.res` (стрелка, `Cab/SpeedGauge/Needle`).
-Прежние детали кабины `tools/build_bukhanka.py` убирает (список `CABIN_REPLACED`), кожух мотора обтягивает войлоком (`Felt`).
+Корпус панели, педали, козырьки и салонное зеркало — там же. Кабина построена в прежних осях; узел `Cab` опускает её
+на 0,14 м под настоящий кузов (`CAB_DY` в `tools/uaz452.py`).
 - Стрелка показывает скорость по сдвигу машины за кадр, поэтому верно идёт и у пассажиров (`_animate` в `vehicle/bukhanka.gd`).
 - Шкала, магнитола, клавиши и значок на руле — картинка `tools/textures/cabin_face.png`, её рисует `tools/make_cabin_face.py`.
   Там же делается `felt.jpg`. После правки картинки пересоберите салон.
@@ -162,9 +163,9 @@ Godot 4.8 + Photon Fusion 3.0.0 (Shared Authority), GDScript. До 4 игрок�
 Физика в обоих режимах одинаковая, играть вместе можно в разных.
 
 Полные модели лежат в `vehicle/model_ultra`, в git их нет. Без них ultra работает с лёгкими моделями.
-Собрать из `MODELS/uaz_452_bukhanka.glb` (из корня проекта, `godot` — путь к вашему Godot):
+Собрать (из корня проекта, `godot` — путь к вашему Godot):
 
-    blender -b --factory-startup -P tools/build_bukhanka.py -- full
+    blender -b --factory-startup -P tools/build_body.py -- full
     blender -b --factory-startup -P tools/build_units.py -- full
     blender -b --factory-startup -P tools/build_cabin.py -- full
     godot --headless --path godot --import
@@ -176,4 +177,6 @@ Godot 4.8 + Photon Fusion 3.0.0 (Shared Authority), GDScript. До 4 игрок�
 
 Полигон, физика и грязь — из `SAMPLES/buhanka`.
 
-Модель: «Uaz 452 "Bukhanka"», Lisnik234 (Sketchfab), CC-BY-4.0 — автора нужно указать в игре.
+Буханка — своя модель: кузов, двери, стёкла, ходовую, салон и кабину строят скрипты `tools/build_body.py` и
+`tools/build_cabin.py` по заводскому чертежу УАЗ-220695 и фото. Чужих моделей в ней нет, указывать автора не нужно.
+Размеры и источники — `DOCS/Кузов УАЗ-452.md`. Текстуры-образцы — Poly Haven, CC0.

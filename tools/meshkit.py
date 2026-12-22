@@ -66,10 +66,10 @@ def tube(mat, path, r, n=12, bevel=0):
     loft(mat, rings, bevel=bevel)
 
 
-def turned(mat, c, axis, steps, n=18, bevel=.0025):
-    """Тело вращения: steps — (сдвиг вдоль оси, радиус)."""
+def turned(mat, c, axis, steps, n=18, bevel=.0025, caps=True):
+    """Тело вращения: steps — (сдвиг вдоль оси, радиус). caps=False — открытое (обод, кольцо)."""
     a = Vector(axis).normalized()
-    loft(mat, [circle(Vector(c) + a * d, a, r, n) for d, r in steps], bevel=bevel)
+    loft(mat, [circle(Vector(c) + a * d, a, r, n) for d, r in steps], caps=caps, bevel=bevel)
 
 
 def bolts(mat, points, axis, r=.0085, h=.008):

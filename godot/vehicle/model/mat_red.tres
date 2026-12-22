@@ -1,0 +1,9 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "Red"
+cull_mode = 2
+albedo_color = Color(0.76737565, 0.15170372, 0.09985284, 1)
+roughness = 0.2
+emission_enabled = true
+emission = Color(0.44297108, 0.07016479, 0.03876, 1)

@@ -2,20 +2,20 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://d2mhp784vm7j"
-path.s3tc="res://.godot/imported/bukhanka_Image_3.png-f1d71c9342e1aa42a8e60c1a3a0648e4.s3tc.ctex"
+uid="uid://cta5t203ck2jt"
+path.s3tc="res://.godot/imported/bukhanka_body_color.png-c6d283e0be7b09db0ad15f19c0e52bbf.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
 }
 generator_parameters={
-"md5": "d97298849e8326dab3b5ba2fd86d885b"
+"md5": "a62faf52cec7994df962bfdcfe63067c"
 }
 
 [deps]
 
-source_file="res://vehicle/model/bukhanka_Image_3.png"
-dest_files=["res://.godot/imported/bukhanka_Image_3.png-f1d71c9342e1aa42a8e60c1a3a0648e4.s3tc.ctex"]
+source_file="res://vehicle/model/bukhanka_body_color.png"
+dest_files=["res://.godot/imported/bukhanka_body_color.png-c6d283e0be7b09db0ad15f19c0e52bbf.s3tc.ctex"]
 
 [params]
 
