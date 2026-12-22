@@ -26,7 +26,7 @@ SIZE = 2048 if FULL else 1024
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import meshkit as mk
-from meshkit import V, loft, tube, turned, box, soft, decal, done
+from meshkit import V, loft, tube, turned, box, decal, done
 
 # Слот: цвет, металл, шероховатость, ржавчина, грязь, цвет скола, рисунок, повторов рисунка на метр.
 # Краска — как на стенках салона (снята с текстуры исходной модели), рисунки — по настоящему размеру образцов Poly Haven,
@@ -64,6 +64,17 @@ def face_uv(name):
 def frame(o, x, y, z):
     """Матрица из начала и осей (оси игры)."""
     return Matrix(((x[0], y[0], z[0], o[0]), (x[1], y[1], z[1], o[1]), (x[2], y[2], z[2], o[2]), (0, 0, 0, 1)))
+
+
+def soft(mat, lo, hi, b):
+    """Как mk.soft, но на тонких брусках (тоньше 2,6 b) скругление по толщине меньше: иначе сечения идут внахлёст
+    и по краю видна изнанка."""
+    (x0, y0, z0), (x1, y1, z1) = lo, hi
+    c = min(b, (z1 - z0) / 2.8)
+    def ring(z, s):
+        a, e, d, h = x0 + s, x1 - s, y0 + s, y1 - s
+        return [(a + b, d, z), (e - b, d, z), (e, d + b, z), (e, h - b, z), (e - b, h, z), (a + b, h, z), (a, h - b, z), (a, d + b, z)]
+    loft(mat, [ring(z0, c * .8), ring(z0 + c * .6, c * .15), ring(z0 + c * 1.3, 0), ring(z1 - c * 1.3, 0), ring(z1 - c * .6, c * .15), ring(z1, c * .8)])
 
 
 class On:
@@ -248,7 +259,32 @@ tube("black", [(0, 1.945, 1.53), (0, 1.900, 1.55)], .007, 8)              # са
 soft("black", (-.13, 1.840, 1.535), (.13, 1.900, 1.560), .012)
 soft("steel", (-.122, 1.846, 1.531), (.122, 1.894, 1.536), .006)
 
-done("Cabin", label="CABIN")
+
+def outward():
+    """Оболочки — лицом наружу, по знаку объёма от своей середины: плоские бруски (козырьки, зеркало, подушка водителя,
+    крышка бардачка) Blender выворачивал, и в игре вместо лицевой стороны была видна изнанка."""
+    root = list(range(len(mk.V)))
+    def top(a):
+        while root[a] != a:
+            root[a] = root[root[a]]
+            a = root[a]
+        return a
+    for f, _ in mk.F:
+        for q in f[1:]:
+            root[top(q)] = top(f[0])
+    pts, vol = {}, {}
+    for k, v in enumerate(mk.V):
+        pts.setdefault(top(k), []).append(Vector(v))
+    mid = {k: sum(p, Vector()) / len(p) for k, p in pts.items()}
+    for f, _ in mk.F:
+        k = top(f[0])
+        p = [Vector(mk.V[q]) - mid[k] for q in f]
+        vol[k] = vol.get(k, 0) + sum(p[0].cross(p[i]).dot(p[i + 1]) for i in range(1, len(p) - 1))
+    mk.F[:] = [(f[::-1] if vol[top(f[0])] < 0 else f, m) for f, m in mk.F]
+
+
+outward()
+done("Cabin", label="CABIN", fix=False)
 
 # ------------------------------------------------------------------ Руль: две спицы, обод, большая ступица
 RIM_R, RIM_T = .200, .0165                      # прежний руль 430 мм по внешнему краю

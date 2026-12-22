@@ -259,8 +259,54 @@ def shade(m, look, img, mean, extra=None):
     return dict(tree=t, em=em, bsdf=bsdf, out=out, goal=goal, col=col, orm=orm.outputs[0])
 
 
-def unwrap(objs, angle=62, margin=.0015):
-    """Общая развёртка для запекания. Объекты на время раздвигаются, чтобы не затеняли друг друга."""
+def exposure(o, reach=.25, rays=20):
+    """Насколько открыта каждая грань объекта: доля лучей наружу, которые за reach метров ни во что не упёрлись."""
+    from mathutils.bvhtree import BVHTree
+    me = o.data
+    tree = BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices for p in me.polygons])
+    fan = []                                        # лучи полусферы вокруг +z, по косинусу
+    for k in range(rays):
+        r, a = math.sqrt((k + .5) / rays), k * 2.39996
+        fan.append(Vector((r * math.cos(a), r * math.sin(a), math.sqrt(1 - r * r))))
+    out = []
+    for p in me.polygons:
+        q = p.normal.to_track_quat("Z", "Y")
+        c = p.center + p.normal * .0015
+        out.append(sum(tree.ray_cast(c, q @ d, reach)[0] is None for d in fan) / rays)
+    return out
+
+
+def scale_islands(o, weight):
+    """Масштаб каждого островка развёртки — среднее weight его граней (по площади)."""
+    me = o.data
+    uv = me.uv_layers.active.data
+    root = list(range(len(me.polygons)))
+    def find(k):
+        while root[k] != k:
+            root[k] = root[root[k]]
+            k = root[k]
+        return k
+    seen = {}
+    for p in me.polygons:
+        for l in p.loop_indices:
+            key = (me.loops[l].vertex_index, round(uv[l].uv.x, 5), round(uv[l].uv.y, 5))
+            other = seen.setdefault(key, p.index)
+            if other != p.index:
+                root[find(p.index)] = find(other)
+    acc = {}
+    for p in me.polygons:
+        a = acc.setdefault(find(p.index), [0.0, 1e-12])
+        a[0] += weight[p.index] * p.area
+        a[1] += p.area
+    for p in me.polygons:
+        a = acc[find(p.index)]
+        for l in p.loop_indices:
+            uv[l].uv = uv[l].uv * (a[0] / a[1])
+
+
+def unwrap(objs, angle=62, margin=.0015, shape="AABB", weights=None):
+    """Общая развёртка для запекания. Объекты на время раздвигаются, чтобы не затеняли друг друга.
+    weights: имя объекта → вес каждой грани. Чем больше вес, тем больше места в атласе; без него плотность одинаковая."""
     bpy.ops.object.select_all(action="DESELECT")
     for k, o in enumerate(objs):
         o.location.x = 3.0 * k
@@ -271,7 +317,15 @@ def unwrap(objs, angle=62, margin=.0015):
     bpy.ops.uv.smart_project(angle_limit=math.radians(angle), island_margin=.0, area_weight=.3, scale_to_bounds=False)
     bpy.ops.uv.select_all(action="SELECT")
     bpy.ops.uv.average_islands_scale()
-    bpy.ops.uv.pack_islands(rotate=True, margin_method="ADD", margin=margin, shape_method="AABB")
+    if weights:
+        bpy.ops.object.mode_set(mode="OBJECT")
+        for o in objs:
+            if o.name in weights:
+                scale_islands(o, weights[o.name])
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.select_all(action="SELECT")
+    bpy.ops.uv.pack_islands(rotate=True, margin_method="ADD", margin=margin, shape_method=shape)
     bpy.ops.object.mode_set(mode="OBJECT")
 
 
