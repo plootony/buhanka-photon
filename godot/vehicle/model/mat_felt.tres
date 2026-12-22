@@ -1,0 +1,11 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://vehicle/model/bukhanka_felt.jpg" id="1_4nehm"]
+
+[resource]
+resource_name = "Felt"
+cull_mode = 2
+albedo_texture = ExtResource("1_4nehm")
+uv1_scale = Vector3(1.7, 1.7, 1.7)
+uv1_triplanar = true
+metadata/_gltf_primary_texture_coord = 0

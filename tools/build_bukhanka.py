@@ -3,7 +3,9 @@
   blender -b --factory-startup -P tools/build_bukhanka.py -- potato   (слабый ПК)
   blender -b --factory-startup -P tools/build_bukhanka.py -- full     (исходное качество, для ultra)
 
-Части в GLB: Body, SteeringWheel, Wheel, Door0..Door4 и ходовая (мосты, ступицы, рессоры, карданы).
+Части в GLB: Body, Hood, Wheel, Door0..Door4 и ходовая (мосты, ступицы, рессоры, карданы).
+Панель приборов, руль, сиденья водителя и пассажира и рычаги — новые, их строит tools/build_cabin.py (cabin.glb);
+прежние отсюда убираются (CABIN_REPLACED). Кожух мотора обтянут войлоком (материал Felt, в Godot — трипланарный).
 Центр машины — X=0, вперёд — +Z (оси Godot). У дверей начало координат на петлях,
 у колеса и руля — в центре вращения.
 Ходовая — в осях физики из vehicle/uaz_body.gd: вперёд — -Z, кузов поднят над мостами на LIFT.
@@ -41,10 +43,12 @@ CHASSIS_SOURCES = ("Chassis1.L", "Chassis.L", "Chassis2.L", "Chassis16.L", "Chas
                    "Chassis6.L", "Chassis5.L", "Chassis4.L")
 
 # Из кожуха мотора вырезаем верх: это крышка, её передний край поднимается, шарнир сзади.
-# Борта проёма и полка с рычагами остаются на кузове. Рычаги сдвигаем вперёд, чтобы они стояли за проёмом.
+# Борта проёма и полка с рычагами остаются на кузове.
 HOOD_SOURCE = "engine"
-LEVER_SOURCES = ("Gearshift.L", "Lever_2.L")
-LEVER_SHIFT = 0.10
+FELT_SOURCES = ("engine", "engine.001")        # кожух мотора и его задняя часть между сиденьями
+# Старая кабина: приборы, тумблеры, замок, подрулевые рычаги, колонка, руль, бардачок, передние сиденья, рычаги.
+CABIN_REPLACED = ("Dashboard.L", "Toggle", "Toggle.001", "Keys.L", "Turn.001", "Turn.002", "steering", "steering.001",
+                  "Glove", "seat_F.L", "Gearshift.L", "Lever_1.L", "Lever_2.L")
 # Границы крышки в осях игры: z спереди (за ремнём и вентилятором), z сзади, высота бортов.
 HOOD_CUT, HOOD_BACK, HOOD_LOW = 1.46, 0.715, 0.98
 TANK_SOURCES = ("Chassis15.L", "Chassis14.L")
@@ -147,13 +151,24 @@ def cut_hood(o):
     return o, rest
 
 
-groups = {"Body": [], "SteeringWheel": [], "Wheel": [], "Hood": []}
+felt = bpy.data.materials.new("Felt")             # войлок: картинка повторяется, развёртка не нужна
+felt.use_nodes = True
+_t = felt.node_tree
+_im = _t.nodes.new("ShaderNodeTexImage")
+_im.image = bpy.data.images.load(os.path.join(ROOT, "tools", "textures", "felt.jpg"))
+_t.links.new(_im.outputs[0], next(n for n in _t.nodes if n.type == "BSDF_PRINCIPLED").inputs["Base Color"])
+for o in objs:
+    if o["src"] in FELT_SOURCES:
+        o.data.materials.clear()
+        o.data.materials.append(felt)
+
+groups = {"Body": [], "Wheel": [], "Hood": []}
 CHASSIS = ("Axle_F", "Axle_R", "Hub_FL", "Hub_FR", "SpringF_L", "SpringF_R", "LeafR_L", "LeafR_R", "PropF", "PropR")
 groups.update({n: [] for n in CHASSIS})
 groups.update({"Door%d" % i: [] for i in DOORS})
 for o in objs:
     src = o["src"]
-    if src == "glass.L":              # стекло прибора: в исходнике висит в воздухе над рулём
+    if src == "glass.L" or src in CABIN_REPLACED:   # стекло прибора висит в воздухе над рулём; старая кабина
         bpy.data.objects.remove(o)
     elif src == "Wheel":
         for p in split(o):
@@ -188,16 +203,11 @@ for o in objs:
         lid, rest = cut_hood(o)
         groups["Hood"].append(lid)
         groups["Body"].append(rest)
-    elif src in LEVER_SOURCES:
-        o.data.transform(Matrix.Translation((0, -LEVER_SHIFT, 0)))
-        groups["Body"].append(o)
     elif src in TANK_SOURCES:
         bpy.data.objects.remove(o)               # бак по чертежу делает build_units.py
     elif src == "Flor.L":
         cut_floor(o)
         groups["Body"].append(o)
-    elif src == "steering.001":
-        groups["SteeringWheel"].append(o)
     elif src in DOOR_SOURCES:
         for p in split(o):
             lo, hi = bounds(p)

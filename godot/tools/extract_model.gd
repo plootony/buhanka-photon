@@ -1,5 +1,5 @@
 extends SceneTree
-## Достаёт из bukhanka.glb и units.glb (агрегаты) меши и материалы в отдельные файлы, на которые ссылаются сцены.
+## Достаёт из bukhanka.glb, units.glb (агрегаты) и cabin.glb (кабина) меши и материалы в отдельные файлы, на которые ссылаются сцены.
 ## Запускать после tools/build_bukhanka.py и импорта проекта:
 ##   godot --headless --path godot -s res://tools/extract_model.gd
 
@@ -9,7 +9,7 @@ const DIRS: Array[String] = ["res://vehicle/model/", "res://vehicle/model_ultra/
 
 func _init() -> void:
 	for dir in DIRS:
-		for file: String in ["bukhanka.glb", "units.glb"]:
+		for file: String in ["bukhanka.glb", "units.glb", "cabin.glb"]:
 			if ResourceLoader.exists(dir + file):
 				_extract(dir, file)
 	quit()
@@ -28,6 +28,10 @@ func _extract(dir: String, file: String) -> void:
 				var m := src.duplicate() as StandardMaterial3D
 				if key == "Glass":
 					m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				if key == "Felt":  # войлок кожуха: картинка повторяется по форме, развёртка исходника ему не подходит
+					m.uv1_triplanar = true
+					m.uv1_scale = Vector3.ONE * 1.7  # образец 60 см
+					m.roughness = 1.0
 				if m.normal_texture == null:  # потато-сборка: только цвет
 					m.ao_enabled = false
 					m.ao_texture = null

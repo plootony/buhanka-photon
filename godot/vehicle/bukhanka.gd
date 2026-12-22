@@ -81,6 +81,10 @@ const CARGO_POS := Vector3(0, 0.9, -1.01)
 @onready var stands: Node3D = $Stands
 @onready var wheels: Array[MeshInstance3D] = [$Chassis/Wheel_FL, $Chassis/Wheel_FR, $Chassis/Wheel_RL, $Chassis/Wheel_RR]
 @onready var steering_wheel: Node3D = get_node_or_null(^"Cab/SteeringColumn/SteeringWheel")
+## Стрелка спидометра: 0 км/ч — влево вниз (135° от вертикали), 160 — вправо вниз, вся шкала 270°.
+@onready var speed_needle: Node3D = get_node_or_null(^"Cab/SpeedGauge/Needle")
+var _needle_from := Vector3.ZERO  # где машина была кадр назад: у копий других игроков скорости тела нет
+var _needle_kmh := 0.0
 @onready var gas_pedal: Node3D = get_node_or_null(^"Cab/Pedals/Gas")
 @onready var brake_pedal: Node3D = get_node_or_null(^"Cab/Pedals/Brake")
 
@@ -137,6 +141,8 @@ func _ready() -> void:
 	Gfx.light_cabin(self)
 	for u: GeometryInstance3D in units.find_children("*", "GeometryInstance3D"):
 		u.visibility_range_end = 0.0 if Gfx.ultra else 25.0  # издалека агрегатов не видно, видеокарту не нагружаем
+	for c: GeometryInstance3D in $Cab.find_children("*", "GeometryInstance3D"):
+		c.visibility_range_end = 0.0 if Gfx.ultra else 30.0  # салон снаружи виден только через окна вблизи
 	_setup_physics()
 	_build_interior()
 	_apply_parts()
@@ -1055,6 +1061,12 @@ func _animate(delta: float) -> void:
 	if steering_wheel:
 		steering_wheel.rotation.y = lerpf(steering_wheel.rotation.y,
 				net_steer * deg_to_rad(max_steer_deg) * steering_wheel_ratio, 1.0 - exp(-15.0 * delta))
+	if speed_needle and delta > 0.0:
+		var kmh := (global_position - _needle_from).length() / delta * 3.6
+		_needle_from = global_position
+		if kmh < 300.0:  # не телепорт
+			_needle_kmh = lerpf(_needle_kmh, minf(kmh, 165.0), 1.0 - exp(-4.0 * delta))
+		speed_needle.rotation.z = deg_to_rad(135.0 - 270.0 * _needle_kmh / 160.0)
 	if gas_pedal:
 		gas_pedal.rotation.x = -0.35 * maxf(net_throttle, 0.0)
 	if brake_pedal:

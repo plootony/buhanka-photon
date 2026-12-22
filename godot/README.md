@@ -82,6 +82,17 @@ Godot 4.8 + Photon Fusion 3.0.0 (Shared Authority), GDScript. До 4 игрок�
   Затем импорт и `extract_model.gd`. Места на машине — узел `Units`, зоны прицеливания — `UnitUses` в `vehicle/bukhanka.tscn`.
   Ремню нужна развёртка: U — метры вдоль ремня.
 
+## Салон
+
+Панель приборов, руль, подрулевые рычаги, сиденья водителя и пассажира, коврики, рычаги КПП и раздатки, ручник — новые,
+сделаны по фото поздних машин. Их строит `tools/build_cabin.py` (около 25 с, `full` — дольше) в `vehicle/model/cabin.glb`:
+меши `cabin.res` (узел `Cab/Interior`), `steeringwheel.res` (руль) и `speedneedle.res` (стрелка, `Cab/SpeedGauge/Needle`).
+Прежние детали кабины `tools/build_bukhanka.py` убирает (список `CABIN_REPLACED`), кожух мотора обтягивает войлоком (`Felt`).
+- Стрелка показывает скорость по сдвигу машины за кадр, поэтому верно идёт и у пассажиров (`_animate` в `vehicle/bukhanka.gd`).
+- Шкала, магнитола, клавиши и значок на руле — картинка `tools/textures/cabin_face.png`, её рисует `tools/make_cabin_face.py`.
+  Там же делается `felt.jpg`. После правки картинки пересоберите салон.
+- Размеры и откуда они взяты — `DOCS/Салон УАЗ-452.md`.
+
 ## Автотест езды
 
 В меню включите «Автотест езды (бот)» в обоих окнах и подключитесь (первым — водитель).
@@ -155,6 +166,7 @@ Godot 4.8 + Photon Fusion 3.0.0 (Shared Authority), GDScript. До 4 игрок�
 
     blender -b --factory-startup -P tools/build_bukhanka.py -- full
     blender -b --factory-startup -P tools/build_units.py -- full
+    blender -b --factory-startup -P tools/build_cabin.py -- full
     godot --headless --path godot --import
     godot --headless --path godot -s res://tools/extract_model.gd
 
