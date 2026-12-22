@@ -148,6 +148,7 @@ func _shoot() -> void:
 	pose(31)
 	await snap("doors_front_left", Vector3(3.2, 1.4, 2.6), Vector3(0.6, 0.95, 1.1))
 	await snap("doors_front_right", Vector3(-3.4, 1.4, 2.4), Vector3(-0.6, 0.95, 0.5))
+	await snap("door_inside_left", Vector3(1.8, 1.15, 0.3), Vector3(1.4, 0.85, 1.8), 60)  # обивка открытой двери и вырез под арку
 	await snap("doors_rear", Vector3(1.4, 1.5, -5.0), Vector3(0, 0.95, -1.8))
 	await snap("doors_side", Vector3(-3.0, 1.3, -1.2), Vector3(-0.6, 0.95, -0.4))
 	pose()

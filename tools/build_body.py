@@ -1625,9 +1625,9 @@ def door_card(group, pts_out, n_out, w, h, crank=None, pull=None):
     emit("Card", group)
 
 
-for sg, dn in ((1, "Door0"), (-1, "Door1")):
-    c, n = on_side(800, 980, sg)
-    door_card(dn, c, n, .90, .55, UP * .05 + FWD * -.15, FWD * .30 + UP * .20)
+for sg, dn in ((1, "Door0"), (-1, "Door1")):     # низ (H 890) выше выреза под арку: его верх на H 845
+    c, n = on_side(800, 1130, sg)
+    door_card(dn, c, n, .90, .48, UP * .02 + FWD * -.15, FWD * .30 + UP * .14)
 c, n = on_side(2405, 1000, -1)
 door_card("Door2", c, n, .82, .62, None, FWD * -.30 + UP * .22)
 for sg, dn in ((1, "Door3"), (-1, "Door4")):
