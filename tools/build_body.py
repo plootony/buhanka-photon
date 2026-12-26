@@ -277,7 +277,7 @@ for xc in (U.XF, U.XR):                         # только борта: дн�
 
 # Двери: контуры в плоскости борта
 DF, DS, DR = U.DOOR_FRONT, U.DOOR_SIDE, U.DOOR_REAR
-front_poly = ([(DF["x0"], DF["h0"]), (DF["x0"], 1300), (375, 1420), (560, DF["h1"]), (DF["x1"], DF["h1"])]
+front_poly = ([(DF["x0"], DF["h0"])] + U.DOOR_EDGE + [(DF["x1"], DF["h1"])]
               + [(DF["x1"], h) for h in (900,)] + list(reversed(arch_poly(DF["x0"], DF["x1"], DF["h0"], U.ARCH_R + 25))))
 side_poly = [(DS["x0"], DS["h0"]), (DS["x0"], DS["h1"]), (DS["x1"], DS["h1"]), (DS["x1"], DS["h0"])]
 doors = {}
@@ -343,10 +343,10 @@ cutters = []
 for x0, x1 in U.WINDOWS:
     cutters.append(prism("Win", side_outline([(x0, U.WIN_LO), (x1, U.WIN_LO), (x1, U.WIN_HI), (x0, U.WIN_HI)], U.WIN_R), (1, 0, 0), 1.2))
 fg = U.FRONT_GLASS
-door_glass = orient([(430, U.WIN_LO), (fg["x1"], U.WIN_LO), (fg["x1"], U.WIN_HI), (575, U.WIN_HI)])
+door_glass = orient([(fg["lo"], U.WIN_LO), (fg["x1"], U.WIN_LO), (fg["x1"], U.WIN_HI), (fg["hi"], U.WIN_HI)])
 cutters.append(prism("WinF", side_outline(door_glass, 45), (1, 0, 0), 1.2))
 ws = U.WINDSHIELD
-wpoly = orient([(-ws["s"], ws["h0"]), (ws["s"], ws["h0"]), (ws["s"], ws["h1"]), (-ws["s"], ws["h1"])])
+wpoly = orient([(-ws["s"], ws["h0"]), (ws["s"], ws["h0"]), (ws["top"], ws["h1"]), (-ws["top"], ws["h1"])])
 cutters.append(prism("WinW", [G(300, h, s) for s, h in rounded(wpoly, ws["r"])], (0, 1, 0), .32))
 gr = U.GRILLE
 # проём решётки — трапеция: низ шире верха, верхние углы скруглены сильнее (чертёж 3741, фото спереди)
@@ -723,7 +723,7 @@ def seal(pts):
 
 
 def gasket(at, poly, step=40.0):
-    """Уплотнитель окна на кузове: профиль с канавкой под замок. at(u, v) — точка и нормаль. На дверях остаётся прежняя трубка."""
+    """Уплотнитель окна на кузове: профиль с канавкой под замок. at(u, v) — точка и нормаль. На боковой и задних дверях — прежняя трубка."""
     q = densify(poly, step)
     fr = [(at(*a), (Vector(b) - Vector(z)).normalized()) for z, a, b in zip(q[-1:] + q[:-1], q, q[1:] + q[:1])]
     turn = 1 if sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(q, q[1:] + q[:1])) > 0 else -1
@@ -751,9 +751,9 @@ for i, (x0, x1) in enumerate(U.WINDOWS):
             mk.tube("black", rail, .007, 6)
         emit("Seal", "Door2" if (i == 1 and sg < 0) else "Body")
 for sg, dn in ((1, "Door0"), (-1, "Door1")):
-    seal([on_side(x_, h_, sg, .002)[0] for x_, h_ in densify(rounded(grow(door_glass, 6), 45))])
-    a_, n = on_side(690, U.WIN_LO + 10, sg, -.010)                       # стойка форточки
-    b_, _ = on_side(640, U.WIN_HI - 10, sg, -.010)
+    gasket(lambda u, v: on_side(u, v, sg), rounded(grow(door_glass, 6), 45, 6), 60 if FULL else 120)
+    a_, n = on_side(fg["vent"], U.WIN_LO + 2, sg, -.010)                 # стойка форточки: прямая (3741)
+    b_, _ = on_side(fg["vent"], U.WIN_HI - 2, sg, -.010)
     mk.tube("black", [a_, b_], .011, 8)
     emit("Seal", dn)
 gasket(on_front, rounded(grow(wpoly, 6), ws["r"], 6), 60 if FULL else 90)
@@ -1038,9 +1038,6 @@ c, n = on_side(2730, 1265, -1)
 handle("Door2", c, n, FWD)
 c, n = on_rear(380, 1180)
 handle("Door3", c, n, Vector((1, 0, 0)))
-c, n = on_rear(230, 850)
-plate_box("lamp", c, n, UP, .52, .112, .006, .003)
-emit("Plate", "Door3")
 
 # --- Петли на кузове: карта с болтами и ушко с осью. Ответная карта — на двери, а двери не меняются.
 def hinge(mat, c, n, away, h, w):
@@ -1625,9 +1622,9 @@ def door_card(group, pts_out, n_out, w, h, crank=None, pull=None):
     emit("Card", group)
 
 
-for sg, dn in ((1, "Door0"), (-1, "Door1")):     # низ (H 890) выше выреза под арку: его верх на H 845
-    c, n = on_side(800, 1130, sg)
-    door_card(dn, c, n, .90, .48, UP * .02 + FWD * -.15, FWD * .30 + UP * .14)
+for sg, dn in ((1, "Door0"), (-1, "Door1")):     # низ (H 890) выше выреза под арку: его верх на H 845;
+    c, n = on_side(850, 1110, sg)                # перед (X 450) и верх (H 1330) — до скругления борта к носу, иначе плоская панель выходит наружу
+    door_card(dn, c, n, .80, .44, UP * .02 + FWD * -.10, FWD * .25 + UP * .14)
 c, n = on_side(2405, 1000, -1)
 door_card("Door2", c, n, .82, .62, None, FWD * -.30 + UP * .22)
 for sg, dn in ((1, "Door3"), (-1, "Door4")):

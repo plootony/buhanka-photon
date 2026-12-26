@@ -153,6 +153,11 @@ func _shoot() -> void:
 	await snap("doors_side", Vector3(-3.0, 1.3, -1.2), Vector3(-0.6, 0.95, -0.4))
 	pose()
 	await snap("gap_front_left", Vector3(2.3, 1.2, 1.6), Vector3(0.9, 1.0, 1.2))
+	await snap("door_corner_left", Vector3(1.6, 1.35, 2.3), Vector3(0.97, 1.2, 1.55), 50)  # обивка не выходит сквозь борт у петли
+	await snap("pillar_left", Vector3(2.3, 1.6, 1.5), Vector3(0.6, 1.4, 1.35), 50)  # стойка между лобовым и дверным стеклом
+	await snap("pillar_right", Vector3(-2.3, 1.6, 1.5), Vector3(-0.6, 1.4, 1.35), 50)
+	await snap("pillar_front", Vector3(1.5, 1.6, 3.2), Vector3(0.5, 1.4, 1.5), 45)
+	await snap("pillar_inside", Vector3(0.1, 1.55, 0.75), Vector3(0.85, 1.4, 1.6), 75)
 	await snap("gap_front_right", Vector3(-2.3, 1.2, 1.6), Vector3(-0.9, 1.0, 1.2))
 	await snap("gap_side", Vector3(-2.6, 1.1, -0.3), Vector3(-0.9, 1.0, -0.3))
 	await snap("gap_rear", Vector3(0, 1.2, -4.0), Vector3(0, 1.15, -2.2), 45)
