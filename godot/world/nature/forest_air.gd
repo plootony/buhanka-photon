@@ -26,7 +26,7 @@ func apply() -> void:
 	_was = get_viewport().msaa_3d
 	_was_taa = get_viewport().use_taa
 	if Gfx.ultra and soft:
-		# С временным сглаживанием рябь вчетверо меньше, а MSAA хватает 2×: с 4× проезд медленнее 100 к/с, а разницы не видно
+		# С временным сглаживанием рябь вчетверо меньше, а MSAA хватает 2×: 4× медленнее, а разницы не видно
 		get_viewport().use_taa = true
 		get_viewport().msaa_3d = Viewport.MSAA_2X
 	elif _was < smooth:
@@ -36,8 +36,12 @@ func apply() -> void:
 	env.fog_light_color = haze_color
 	env.fog_density = haze
 	env.fog_sky_affect = 0.0
-	# Тени гаснут плавно с 21 до 42 м, а бросают их деревья до 48 м: ни одна не включается рывком. Двух слоёв хватает
+	# Тени гаснут далеко, уже в дымке: ближе их появление бросается в глаза. Ближний слой до 22 м — чёткий, дальний — остальное
+	var view: ForestView = get_parent().find_children("*", "ForestView", true, false)[0]
 	for sun: DirectionalLight3D in get_parent().find_children("*", "DirectionalLight3D"):
-		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-		sun.directional_shadow_max_distance = 42.0
-		sun.directional_shadow_fade_start = 0.5
+		var far := view.set_sun(sun.global_basis.z)
+		if far > 0.0:
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			sun.directional_shadow_max_distance = far
+			sun.directional_shadow_split_1 = 22.0 / far
+			sun.directional_shadow_fade_start = 0.6

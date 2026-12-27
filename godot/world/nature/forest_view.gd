@@ -5,16 +5,17 @@ extends Node3D
 
 ## Докуда что видно, м. ground — подробная земля. Деревья: до near подробная модель, до thin простая, до model самая простая,
 ## до tree картинка. Кусты, пни, камни: до low подробная модель, до small простая. grass — трава, tuft — шаг пучков.
-## shadow и shadow_low — докуда бросают тень деревья и мелочь. Смена идёт на полосе от x до y: сначала проявляется новое, потом тает старое.
+## shadow — докуда видны тени деревьев, shadow_low — докуда бросает тень мелочь. Смена идёт на полосе от x до y: сначала проявляется новое, потом тает старое.
 const SEE := {
 	false: {ground = 55.0, near = Vector2(10, 12), thin = Vector2(21, 24), model = Vector2(31, 34), tree = Vector2(140, 160),
 		low = Vector2(-2, -1), small = Vector2(42, 45), grass = 24.0, tuft = 0.68, shadow = 0.0, shadow_low = 0.0},
 	true: {ground = 80.0, near = Vector2(20, 22), thin = Vector2(35, 38), model = Vector2(56, 59), tree = Vector2(230, 260),
-		low = Vector2(12, 15), small = Vector2(66, 70), grass = 43.0, tuft = 0.64, shadow = 48.0, shadow_low = 28.0},
+		low = Vector2(12, 15), small = Vector2(66, 70), grass = 43.0, tuft = 0.64, shadow = 180.0, shadow_low = 55.0},
 }
 const STEP := 1.5 ## Через столько метров пути камеры перебираем растения вокруг неё
 const FAR_TILE := 50.0 ## Участок дальних картинок: в нём четыре участка расстановки
 const MAP := 320 ## Карта подстилки: точек на сторону, 1 м на точку
+const SHADOW_LENGTH := 50.0 ## Солнце низкое: тень самого высокого дерева тянется на столько метров
 const SKIRT := 0.6 ## Юбка по краю куска прячет щели между подробной и грубой землёй
 
 var ground: ForestGround
@@ -23,6 +24,7 @@ var _pools: Array[Dictionary] = []
 var _mats: Array[ShaderMaterial] = []
 var _grass_mat: ShaderMaterial
 var _land_mat: ShaderMaterial
+var _shade_mat: ShaderMaterial ## Тени деревьев, только ultra
 var _maps := {} ## land_map и slope_map — высота с густотой травы и наклон земли
 var _rows := {} ## Участок -> [[x, z, вид-вариант, 20 чисел для пачки], ...]
 var _eye := Vector3.INF
@@ -188,8 +190,8 @@ func _build_plants() -> void:
 	_add_pools(small, 1, _see.low, _see.small)
 	_mats.back().set_shader_parameter("spread", 12.0)
 	if _see.shadow > 0.0:
-		_add_pools(trees, 2, none, Vector2(_see.shadow - 1.0, _see.shadow), true)
 		_add_pools(small, 1, none, Vector2(_see.shadow_low - 1.0, _see.shadow_low), true)
+		_mats.back().set_shader_parameter("spread", 25.0)
 
 
 ## Пачки для списка моделей: появляются на полосе come, исчезают на полосе gone.
@@ -209,11 +211,18 @@ func _add_pools(list: Array[Vector2i], level: int, come: Vector2, gone: Vector2,
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = mm
 		node.material_override = mat
-		# Тень бросают отдельные невидимые пачки из простых моделей: слоёв тени четыре, и подробные обошлись бы вчетверо
+		# Тень мелочи бросают отдельные невидимые пачки из простых моделей. Тени деревьев — в forest_shade.gdshader
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(node)
 		packs[key] = node
 	_pools.append({from = come.x, to = gone.y, packs = packs, shadow = shadow})
+
+
+## Откуда светит солнце: к нему повёрнуты картинки, которые бросают тень. Возвращает, докуда тени видны.
+func set_sun(toward: Vector3) -> float:
+	if _shade_mat:
+		_shade_mat.set_shader_parameter("sun", toward)
+	return _see.shadow
 
 
 ## Погода: wet — мокро, snow — снег, от 0 до 1. Действует на землю и все растения сразу.
@@ -303,6 +312,11 @@ func _build_far() -> void:
 		mat.set_shader_parameter("gain", 1.25)
 		mat.set_shader_parameter("leaf_gain", 3.6)
 	_mats.append(mat)
+	if _see.shadow > 0.0:
+		_shade_mat = ShaderMaterial.new()
+		_shade_mat.shader = preload("res://world/nature/forest_shade.gdshader")
+		for key: String in ["far_map", "cells", "sink"]:
+			_shade_mat.set_shader_parameter(key, mat.get_shader_parameter(key))
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(-6, -1, -6), Vector3(6, -1, 6), Vector3(6, 26, 6), Vector3(-6, 26, -6)])
@@ -339,6 +353,13 @@ func _build_far() -> void:
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.visibility_range_end = _see.tree.y + FAR_TILE
 		add_child(node)
+		if _shade_mat:
+			var shade := MultiMeshInstance3D.new()
+			shade.multimesh = mm
+			shade.material_override = _shade_mat
+			shade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			shade.visibility_range_end = _see.shadow + SHADOW_LENGTH + FAR_TILE
+			add_child(shade)
 
 
 # --- трава ----------------------------------------------------------------

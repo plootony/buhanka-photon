@@ -1,6 +1,7 @@
 extends Node3D
 ## Кадры для проверки ряби и подгрузки. Дальше их сравнивает tools/world/flicker.sh, руками не нужно.
 ##   shake — камера поворачивается на четверть точки за кадр, ветра нет: на гладкой картинке кадры почти одинаковы, рябь даёт разницу
+##   shadow — заметна ли граница теней: печатает, сколько точек меняется, если тени тянуть до 240 м; сравнение — с 42 м
 ##   ride  — проезд 40 км/ч, 30 кадров в секунду, для просмотра глазами
 
 const SHAKE := 16
@@ -55,6 +56,8 @@ func _run(what: PackedStringArray) -> void:
 				cam.rotate_y(pixel * 0.25)
 				await _snap("%s_%02d" % [spot, i])
 		Engine.time_scale = 1.0
+	if "shadow" in what:
+		await _shadow()
 	if "ride" in what:
 		var z := 40.0
 		var bus: Node3D = get_tree().get_nodes_in_group(&"vehicles")[0]
@@ -81,3 +84,32 @@ func _look(z: float, to: float) -> void:
 func _snap(shot: String) -> void:
 	await RenderingServer.frame_post_draw
 	get_tree().root.get_texture().get_image().save_jpg(out.path_join(shot + ".jpg"), 0.97)
+
+
+func _shadow() -> void:
+	var sun: DirectionalLight3D = main.find_children("*", "DirectionalLight3D")[0]
+	var usual := sun.directional_shadow_max_distance
+	Engine.time_scale = 0.0
+	get_viewport().use_taa = false
+	var changed := {}
+	for z in range(70, -71, -10):
+		_look(z, z - 14.0)
+		var shots := {}
+		for far: float in [240.0, usual, 42.0]:
+			sun.directional_shadow_max_distance = far
+			sun.directional_shadow_split_1 = 22.0 / far
+			for i in 4:
+				await RenderingServer.frame_post_draw
+			var img := get_tree().root.get_texture().get_image()
+			img.convert(Image.FORMAT_L8)
+			shots[far] = img.get_data()
+			if z == 40:
+				img.save_png(out.path_join("shadow_%d.png" % far))
+		for far: float in [usual, 42.0]:
+			var n := 0
+			for k in range(0, shots[far].size(), 7):
+				if absi(shots[far][k] - shots[240.0][k]) > 6:
+					n += 1
+			changed[far] = changed.get(far, 0.0) + 100.0 * 7.0 * n / shots[far].size() / 15.0
+	for far: float in changed:
+		print("тени до %.0f м: против 240 м заметно меняется %.2f %% точек" % [far, changed[far]])
