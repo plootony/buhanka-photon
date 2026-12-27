@@ -1,11 +1,14 @@
 shader_type spatial;
 render_mode world_vertex_coords, cull_disabled, shadows_disabled;
+#include "res://world/nature/forest_cover.gdshaderinc"
 // Дальние деревья: плоская картинка, повёрнутая к камере. Столбец картинки — дерево, ряд — с какой стороны смотрим.
 // Пачка: INSTANCE_CUSTOM.r — оттенок, g — столбец / 8, b — сторона картинки в метрах / 64.
 uniform sampler2D far_map : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform vec2 cells = vec2(8.0, 4.0);
 uniform float sink = 0.35;
 uniform float gain = 1.6;
+uniform float leaf_gain = 1.0; // хвоя на картинке темнее, чем у модели: подгоняем, чтобы смена не бросалась в глаза
+uniform float top_gain = 1.55; // сверху видны освещённые макушки, а картинка снята сбоку
 uniform vec3 eye;
 uniform vec4 show = vec4(34.0, 40.0, 145.0, 160.0);
 uniform float wet : hint_range(0.0, 1.0) = 0.0;
@@ -17,6 +20,7 @@ varying flat float column;
 varying flat vec3 tint;
 varying flat vec3 across;
 varying flat vec3 toward;
+varying flat float steep; // насколько смотрим сверху
 
 void vertex() {
 	vec3 root = MODEL_MATRIX[3].xyz;
@@ -33,22 +37,24 @@ void vertex() {
 	side = (atan(local.x, local.y) / TAU + 1.0) * cells.y;
 	float size = INSTANCE_CUSTOM.b * 64.0;
 	float grow = length(MODEL_MATRIX[1].xyz);
+	steep = clamp((eye.y - root.y - size * grow * 0.6) / max(far, 1.0) * 1.6, 0.0, 1.0);
 	VERTEX = come <= 0.0 || gone >= 1.0 ? root
 			: root + (across * (UV.x - 0.5) * size * 0.5 + vec3(0.0, (1.0 - UV.y) * size - sink, 0.0)) * grow;
 	NORMAL = vec3(0.0, 1.0, 0.0);
 }
 
-float dither(vec2 p) { return fract(52.9829189 * fract(dot(floor(p), vec2(0.06711056, 0.00583715)))); }
-
 void fragment() {
-	float d = dither(FRAGCOORD.xy);
-	if (shown > 1.0 ? d < shown - 1.0 : d >= shown) discard;
+	float d = dots(FRAGCOORD.xy);
 	// Середина промежутка между сторонами — узкий переход
 	float row = mod(floor(side) + step(d, smoothstep(0.4, 0.6, fract(side))), cells.y);
 	vec2 uv = (vec2(column, row) + clamp(UV, 0.004, 0.996)) / cells;
 	vec4 c = textureGrad(far_map, uv, dFdx(UV) / cells, dFdy(UV) / cells);
-	if (c.a < 0.43) discard;
+	float cover = clamp((c.a - 0.3) / max(fwidth(c.a), 0.02) + 0.5, 0.0, 1.0);
+	COVER(cover, shown > 1.0 ? clamp(4.0 - 2.0 * shown, 0.0, 1.0) : clamp(shown * 2.0, 0.0, 1.0))
 	// Картинка снята вполсилы: у рыжей коры цвет ярче единицы
+	// Хвоя зелёная или желтоватая; кора рыжая (красного больше) или белёсая (синего столько же)
+	float needles = smoothstep(-0.2, 0.0, (c.g - c.r) / (c.g + 0.001)) * smoothstep(0.02, 0.2, (c.g - c.b) / (c.g + 0.001));
+	c.rgb *= mix(1.0, leaf_gain * mix(1.0, top_gain, steep), needles);
 	c.rgb *= 1.75 * tint * gain * (1.0 - 0.35 * wet);
 	// Освещаем как округлую крону
 	vec3 n = normalize(across * (UV.x - 0.5) * 2.2 + toward * 0.5 + vec3(0.0, 0.75, 0.0));

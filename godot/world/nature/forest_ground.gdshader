@@ -2,6 +2,12 @@ shader_type spatial;
 // Земля леса. UV.x — расстояние вбок от оси дороги, UV.y — путь вдоль неё; COLOR.r — площадка, COLOR.g — низина с грязью.
 // floor_map: R хвоя под елями и соснами, G листва под берёзами, B густота травы, A тень под деревом.
 uniform sampler2D floor_map : filter_linear, repeat_disable;
+uniform sampler2D land_map : filter_linear, repeat_disable; // та же, что у травы: G — её густота
+uniform sampler2D slope_map : filter_linear_mipmap_anisotropic, repeat_disable; // наклон земли: свет не зависит от того, грубый это кусок или подробный
+uniform float land_size = 200.5;
+uniform vec3 eye;
+uniform float reach = 25.0; // докуда растёт трава
+uniform vec3 mean = vec3(0.2, 0.16, 0.08); // её средний цвет
 uniform float map_size = 320.0; // сколько метров накрывает floor_map
 uniform float gain = 1.6; // без теней и SSAO земля иначе темнее нужного; в ultra меньше
 uniform float wet : hint_range(0.0, 1.0) = 0.0;
@@ -19,12 +25,12 @@ float noise(vec2 p) {
 	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
 }
 // Палый лист: в клетке одно повёрнутое пятно своего цвета. a — есть ли лист в точке.
-vec4 leaf(vec2 p, float share) {
+vec4 leaf(vec2 p, float share, float soft) {
 	vec2 i = floor(p);
 	float r = hash(i), a = hash(i + 71.0) * 6.283;
 	vec2 d = fract(p) - 0.3 - 0.4 * vec2(hash(i + 13.0), hash(i + 37.0));
 	d = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a))) * d;
-	float inside = step(length(d * vec2(1.0, 1.7)), 0.34) * step(r, share);
+	float inside = (1.0 - smoothstep(0.34 - soft, 0.34 + soft, length(d * vec2(1.0, 1.7)))) * step(r, share);
 	vec3 c = mix(vec3(0.150, 0.088, 0.036), vec3(0.235, 0.165, 0.062), hash(i + 5.0));
 	return vec4(c * (0.75 + 0.5 * hash(i + 91.0)), inside);
 }
@@ -34,10 +40,12 @@ void vertex() { world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
 	vec2 p = world.xz;
 	vec4 lay = texture(floor_map, p / map_size + 0.5);
-	float near = clamp(1.0 - length(VERTEX) / 28.0, 0.0, 1.0);
+	// Сколько метров земли в точке экрана. Мелочь, которая мельче точки, уходит в свой средний цвет: не рябит и не «прогружается»
+	float foot = sqrt(length(dFdx(p)) * length(dFdy(p)));
+	float near = 1.0 - smoothstep(0.012, 0.075, foot);
 	float big = noise(p * 0.23);
 	float mid = noise(p * 1.3);
-	float fine = mix(0.5, noise(p * 11.0) * 0.6 + noise(p * 31.0) * 0.4, near);
+	float fine = near > 0.0 ? mix(0.5, noise(p * 11.0) * 0.6 + mix(0.5, noise(p * 31.0), 1.0 - smoothstep(0.006, 0.025, foot)) * 0.4, near) : 0.5;
 
 	vec3 soil = mix(vec3(0.075, 0.058, 0.041), vec3(0.112, 0.086, 0.058), mid);
 	vec3 litter = mix(vec3(0.120, 0.082, 0.045), vec3(0.178, 0.126, 0.066), big);
@@ -58,12 +66,20 @@ void fragment() {
 	c = mix(c, clay, bare);
 	c = mix(c, vec3(0.060, 0.040, 0.025), COLOR.g);
 
-	vec4 one = leaf(p * 13.0, 0.75);
-	vec4 two = leaf(p * 13.0 + vec2(0.47, 31.6), 0.6);
-	float fallen = clamp(lay.g * 0.9 + 0.12, 0.0, 1.0) * (1.0 - 0.75 * bare) * (1.0 - COLOR.g) * near;
-	c = mix(c, one.rgb, one.a * step(hash(floor(p * 13.0) + 3.0), fallen));
-	c = mix(c, two.rgb, two.a * step(hash(floor(p * 13.0 + vec2(0.47, 31.6)) + 3.0), fallen));
+	float fallen = clamp(lay.g * 0.9 + 0.12, 0.0, 1.0) * (1.0 - 0.75 * bare) * (1.0 - COLOR.g);
+	vec3 strewn = mix(c, vec3(0.193, 0.127, 0.049), 0.27 * fallen); // те же листья издалека: их доля и средний цвет
+	if (near > 0.0) {
+		float soft = clamp(foot * 13.0, 0.02, 0.3);
+		vec4 one = leaf(p * 13.0, 0.75, soft);
+		vec4 two = leaf(p * 13.0 + vec2(0.47, 31.6), 0.6, soft);
+		c = mix(c, one.rgb, one.a * step(hash(floor(p * 13.0) + 3.0), fallen));
+		c = mix(c, two.rgb, two.a * step(hash(floor(p * 13.0 + vec2(0.47, 31.6)) + 3.0), fallen));
+	}
+	c = mix(strewn, c, near);
 	c *= 0.72 + 0.56 * fine;
+	// Где трава редеет и кончается, землю красим под неё: край травы не виден
+	vec2 q = p / land_size + 0.5;
+	c = mix(c, mean * (0.85 + 0.3 * mid), 0.75 * texture(land_map, q).g * smoothstep(0.2, 0.95, distance(p, eye.xz) / reach));
 
 	// Лужи: в колеях местами стоит вода. Чем мокрее, тем их больше
 	float low = noise(vec2(UV.y * 0.33, sign(UV.x) * 7.0 + 20.0)) - 0.35 * noise(vec2(UV.y * 1.7, 3.0)) - 0.10 * (mid - 0.5);
@@ -81,6 +97,10 @@ void fragment() {
 	float white = snow * smoothstep(0.0, 0.35, snow * 1.3 - 0.45 * mid - 0.4 * bare) * (1.0 - pool);
 	c = mix(c, vec3(0.62, 0.65, 0.70), white);
 	ALBEDO = c * gain;
+	if (max(abs(p.x), abs(p.y)) < 100.0) {
+		vec2 s = texture(slope_map, q).rg;
+		NORMAL = normalize((VIEW_MATRIX * vec4(s.x, 1.0, s.y, 0.0)).xyz);
+	}
 	NORMAL = normalize(mix(NORMAL, (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz, pool));
 	ROUGHNESS = mix(rough, 0.8, white);
 	SPECULAR = mix(0.1, 0.5, pool);

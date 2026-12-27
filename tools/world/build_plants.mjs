@@ -31,6 +31,29 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 // Простым моделям ветки дальше hide метров от ствола не нужны: их закрывает хвоя.
 const seen = (p, idx, k, hide) => [0, 1, 2].some((a) => Math.hypot(p.getX(idx[k + a]), p.getZ(idx[k + a])) < hide)
 
+// Толщина ветки в каждой вершине коры: расстояние до середины своего кольца. По ней шейдер не даёт веткам мерцать вдали.
+function radii(g) {
+  const { position: p, uv } = g.attributes, idx = g.index.array, own = new Int32Array(p.count).map((_, k) => k)
+  const root = (a) => { while (own[a] !== a) a = own[a] = own[own[a]]; return a }
+  for (let k = 0; k < idx.length; k += 3) { own[root(idx[k])] = root(idx[k + 1]); own[root(idx[k + 1])] = root(idx[k + 2]) }
+  const rings = new Map()
+  const ring = (j) => root(j) + ':' + uv.getY(j).toFixed(4)
+  for (const j of new Set(idx)) {
+    const key = ring(j)
+    if (!rings.has(key)) rings.set(key, [])
+    rings.get(key).push([p.getX(j), p.getY(j), p.getZ(j)])
+  }
+  const mid = new Map([...rings].map(([key, r]) => [key, [0, 1, 2].map((a) => r.reduce((s, q) => s + q[a], 0) / r.length)]))
+  // Кольцо настоящее, если нормаль смотрит от его середины. Иначе толщину не знаем и вершину не трогаем
+  const { normal: n } = g.attributes
+  return (j) => {
+    const key = ring(j), m = mid.get(key)
+    if (!m || rings.get(key).length < 3) return 1
+    const d = [p.getX(j) - m[0], p.getY(j) - m[1], p.getZ(j) - m[2]], r = Math.hypot(...d)
+    return (d[0] * n.getX(j) + d[1] * n.getY(j) + d[2] * n.getZ(j)) / r > 0.6 ? r : 1
+  }
+}
+
 // Прореживание сверх того, что умеет генератор. Части сетки, не связанные вершинами, — это отдельные ветки и веточки хвои.
 // Из веток остаются самые длинные, хвоя убирается через одну, а оставшаяся растёт, чтобы крона не поредела.
 function thinOut(g, idx, goal, leaf) {
@@ -70,7 +93,7 @@ function gather(parts, names, { goal, hide, fit, narrow = 1, tint = {}, twigs, r
     const cut = mesh.name === 'cut', leaf = mesh.name === 'leaf' && !!wind(mesh)
     const paint = tint[mesh.name] ?? [1, 1, 1]
     const soft = leaf ? -0.5 : -0.25 // генератор запёк в вершины сильное затенение, а свет в игре добавит своё
-    const at = new Map()
+    const at = new Map(), thick = leaf || fit || cut ? null : radii(g)
     const { position: p, normal: n, color: c, uv, joint } = g.attributes, w = wind(mesh)
     let idx = g.index.array, grow = new Map()
     if (goal && !cut) {
@@ -102,8 +125,8 @@ function gather(parts, names, { goal, hide, fit, narrow = 1, tint = {}, twigs, r
           own = own.map((x) => (x + (mean - x) * grey) * k)
           v.c.push(...own.map((x, a) => (x * (1 - t) + (thin ? thin[a] : 0) * t) * paint[a]))
           v.uv.push(cut ? joint.getX(j) : uv.getX(j), cut ? joint.getY(j) : uv.getY(j))
-          // Фаза листвы сдвинута на 1: по этому шейдер отличает хвою от коры
-          v.w.push(w ? w.getX(j) : 0, leaf ? 1 + w.getY(j) : 0)
+          // Фаза листвы сдвинута на 1: по этому шейдер отличает хвою от коры. У коры вместо гибкости толщина ветки, м
+          v.w.push(w ? w.getX(j) : thick ? Math.max(thick(j), 0.001) : 1, leaf ? 1 + w.getY(j) : 0)
           v.l.push(id)
         }
         v.i.push(at.get(j))
@@ -203,11 +226,20 @@ function grass(name, r) {
     const x = (next() - 0.5) * size, z = (next() - 0.5) * size, base = v.l.length
     const { position, normal, color } = g.attributes
     const count = g.index.array.reduce((m, i) => Math.max(m, i), 0) + 1
+    // Для каждой вершины — смещение от середины травинки: вдали шейдер утолщает травинку до точки экрана
+    const own = [...Array(count).keys()], root = (a) => (own[a] === a ? a : (own[a] = root(own[a])))
+    const faces = g.index.array, used = g.drawRange.count === Infinity ? faces.length : g.drawRange.count
+    for (let k = 0; k < used; k += 3) { own[root(faces[k])] = root(faces[k + 1]); own[root(faces[k + 1])] = root(faces[k + 2]) }
+    const aside = (j) => {
+      let sx = 0, sz = 0, n = 0
+      for (let i = 0; i < count; i++) if (root(i) === root(j) && Math.abs(position.getY(i) - position.getY(j)) < p.height * 0.03) { sx += position.getX(i); sz += position.getZ(i); n++ }
+      return [position.getX(j) - sx / n, position.getZ(j) - sz / n]
+    }
     for (let j = 0; j < count; j++) {
       v.p.push(position.getX(j) + x, position.getY(j) - 0.02, position.getZ(j) + z)
       v.n.push(normal.getX(j), normal.getY(j), normal.getZ(j))
       v.c.push(color.getX(j), color.getY(j), color.getZ(j))
-      v.uv.push(0, 0)
+      v.uv.push(...aside(j))
       v.w.push(Math.min(1, Math.max(0, position.getY(j) / p.height)), next())
       v.l.push(0)
     }

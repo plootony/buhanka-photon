@@ -1,7 +1,8 @@
 shader_type spatial;
 render_mode cull_disabled;
+#include "res://world/nature/forest_cover.gdshaderinc"
 // Все растения леса вблизи: деревья, кусты, пни, брёвна, камни. Один материал на всю природу.
-// Вершина: COLOR.rgb — оттенок (корень из четверти линейного), COLOR.a — слой текстуры, UV2.x — гибкость ветки, UV2.y — её фаза (у хвои +1).
+// Вершина: COLOR.rgb — оттенок (корень из четверти линейного), COLOR.a — слой текстуры, у хвои UV2.x — гибкость, UV2.y — фаза + 1; у коры UV2.x — радиус ветки, м.
 // Пачка: INSTANCE_CUSTOM.r — оттенок дерева, g — фаза ветра, b — высота, м / 32.
 uniform sampler2DArray color_map : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2DArray bump_map : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -10,6 +11,8 @@ uniform float gain = 1.6; // без теней и SSAO темнее нужног
 uniform float leaf_gain = 1.0; // в ultra хвою глушат тени и SSAO: добавляем
 uniform vec3 eye; // место камеры игрока: в тенях и отражениях CAMERA_POSITION_WORLD чужая
 uniform vec4 show = vec4(-2.0, -1.0, 1e6, 1e6); // появиться между x и y, исчезнуть между z и w, м
+uniform float pixel = 0.0015; // сколько метров закрывает точка экрана на расстоянии 1 м
+uniform float spread = 0.0; // мелочь исчезает не вся на одной черте, а вразнобой на стольких метрах
 uniform float wind = 0.35;
 uniform float wet : hint_range(0.0, 1.0) = 0.0;
 uniform float snow : hint_range(0.0, 1.0) = 0.0;
@@ -19,10 +22,12 @@ varying flat float shown; // 0..1 — появляется, 1..2 — исчез�
 varying vec3 tint;
 varying float up;
 varying flat float leaf;
+varying flat float cut; // граница хвои: вдали ниже, иначе крона вся в дырках и небо в них мигает
+varying float fine; // доля точки, которую закрывает тонкая ветка
 
 void vertex() {
 	vec3 root = MODEL_MATRIX[3].xyz;
-	float far = distance(root.xz, eye.xz);
+	float far = distance(root.xz, eye.xz) + INSTANCE_CUSTOM.g * spread;
 	float come = clamp((far - show.x) / (show.y - show.x), 0.0, 1.0);
 	float gone = clamp((far - show.z) / (show.w - show.z), 0.0, 1.0);
 	shown = gone > 0.0 ? 1.0 + gone : come;
@@ -36,21 +41,42 @@ void vertex() {
 		float near = 1.0 - smoothstep(25.0, 60.0, far);
 		vec2 sway = vec2(sin(t * 0.9), cos(t * 0.7)) + 0.4 * vec2(sin(t * 2.3), sin(t * 1.9));
 		float bend = high * high * INSTANCE_CUSTOM.b * 32.0 * 0.012;
-		float flap = UV2.x * 0.05 * sin(TIME * 3.1 + UV2.y * 6.28 + INSTANCE_CUSTOM.g * 20.0);
+		float flap = UV2.y < 0.99 ? 0.0 : UV2.x * 0.05 * sin(TIME * 3.1 + UV2.y * 6.28 + INSTANCE_CUSTOM.g * 20.0);
 		VERTEX.xz += (sway * bend + flap) * wind * near;
+		// Ветки тоньше точки экрана рассыпаются и мерцают: рисуем их шириной в точку, но настолько прозрачнее
+		fine = 1.0;
+		if (UV2.y < 0.99) {
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+			const float WIDE = 0.35; // прозрачности нет, поэтому утолщаем меньше
+#else
+			const float WIDE = 0.55;
+#endif
+			float need = WIDE * pixel * distance((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz, eye) / length(MODEL_MATRIX[1].xyz);
+			VERTEX += NORMAL * max(need - UV2.x, 0.0);
+			fine = clamp(UV2.x / need, 0.2, 1.0);
+		}
 	}
 	leaf = step(0.99, UV2.y);
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	cut = mix(0.36, 0.2, smoothstep(4.0, 25.0, far));
+#else
+	cut = mix(0.43, 0.24, smoothstep(6.0, 35.0, far));
+#endif
 	up = (MODEL_NORMAL_MATRIX * NORMAL).y;
 }
 
-float dither(vec2 p) { return fract(52.9829189 * fract(dot(floor(p), vec2(0.06711056, 0.00583715)))); }
-
 void fragment() {
-	float d = dither(FRAGCOORD.xy);
-	// Модель исчезает по тем же точкам, по которым появляется следующая: вместе они дают целое
-	if (shown > 1.0 ? d < shown - 1.0 : d >= shown) discard;
-	vec4 c = texture(color_map, vec3(UV, layer));
-	if (c.a < 0.43) discard;
+	vec4 c = texture(color_map, vec3(UV, layer), 0.7 * leaf); // хвою берём чуть размытее, чтобы не мерцала
+	// Край хвои шириной в точку экрана: в ultra его сглаживает TAA
+	float cover = clamp((c.a - cut) / max(fwidth(c.a), 0.02) + 0.5, 0.0, 1.0);
+	// Сначала полностью проявляется новая модель, потом тает старая: просветов между ними нет
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	const float THIN = 1.0; // тонкую ветку делаем не прозрачнее, а светлее: чёрная на небе мерцает
+	c.rgb = mix(vec3(0.17), c.rgb, fine);
+#else
+	float THIN = fine;
+#endif
+	COVER(cover, THIN * (shown > 1.0 ? clamp(4.0 - 2.0 * shown, 0.0, 1.0) : clamp(shown * 2.0, 0.0, 1.0)))
 	// Хвоя светится насквозь: обе стороны освещаем одинаково и наклоняем к небу, иначе крона пёстрая и чёрная снизу
 	vec3 n = FRONT_FACING || leaf < 0.5 ? NORMAL : -NORMAL; // изнанку Godot уже перевернул, хвое возвращаем
 	if (leaf > 0.5) n = normalize(n + (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz * 0.9);

@@ -5,12 +5,12 @@ extends Node3D
 
 ## Докуда что видно, м. ground — подробная земля. Деревья: до near подробная модель, до thin простая, до model самая простая,
 ## до tree картинка. Кусты, пни, камни: до low подробная модель, до small простая. grass — трава, tuft — шаг пучков.
-## shadow и shadow_low — докуда бросают тень деревья и мелочь. Смена идёт точками на полосе от x до y.
+## shadow и shadow_low — докуда бросают тень деревья и мелочь. Смена идёт на полосе от x до y: сначала проявляется новое, потом тает старое.
 const SEE := {
-	false: {ground = 55.0, near = Vector2(9, 12), thin = Vector2(20, 24), model = Vector2(32, 38), tree = Vector2(140, 160),
-		low = Vector2(-2, -1), small = Vector2(38, 45), grass = 22.0, tuft = 0.65, shadow = 0.0, shadow_low = 0.0},
-	true: {ground = 80.0, near = Vector2(18, 22), thin = Vector2(35, 40), model = Vector2(54, 62), tree = Vector2(230, 260),
-		low = Vector2(12, 15), small = Vector2(62, 70), grass = 40.0, tuft = 0.62, shadow = 45.0, shadow_low = 25.0},
+	false: {ground = 55.0, near = Vector2(10, 12), thin = Vector2(21, 24), model = Vector2(31, 34), tree = Vector2(140, 160),
+		low = Vector2(-2, -1), small = Vector2(42, 45), grass = 24.0, tuft = 0.68, shadow = 0.0, shadow_low = 0.0},
+	true: {ground = 80.0, near = Vector2(20, 22), thin = Vector2(35, 38), model = Vector2(56, 59), tree = Vector2(230, 260),
+		low = Vector2(12, 15), small = Vector2(66, 70), grass = 43.0, tuft = 0.64, shadow = 48.0, shadow_low = 28.0},
 }
 const STEP := 1.5 ## Через столько метров пути камеры перебираем растения вокруг неё
 const FAR_TILE := 50.0 ## Участок дальних картинок: в нём четыре участка расстановки
@@ -23,6 +23,7 @@ var _pools: Array[Dictionary] = []
 var _mats: Array[ShaderMaterial] = []
 var _grass_mat: ShaderMaterial
 var _land_mat: ShaderMaterial
+var _maps := {} ## land_map и slope_map — высота с густотой травы и наклон земли
 var _rows := {} ## Участок -> [[x, z, вид-вариант, 20 чисел для пачки], ...]
 var _eye := Vector3.INF
 var _look := Vector2.ZERO
@@ -37,6 +38,13 @@ func _ready() -> void:
 	if Gfx.ultra:
 		mat.set_shader_parameter("gain", 0.95)
 	_land_mat = mat
+	_mats.append(mat)
+	_build_maps()
+	for map: StringName in _maps:
+		mat.set_shader_parameter(map, _maps[map])
+	mat.set_shader_parameter("land_size", ProvingGround.N * ProvingGround.CELL)
+	mat.set_shader_parameter("reach", _see.grass)
+	mat.set_shader_parameter("mean", _grass_mean())
 	_build_land(mat)
 	_build_plants()
 	_build_far()
@@ -178,6 +186,7 @@ func _build_plants() -> void:
 	if _see.low.y > 0.0:
 		_add_pools(small, 0, none, _see.low)
 	_add_pools(small, 1, _see.low, _see.small)
+	_mats.back().set_shader_parameter("spread", 12.0)
 	if _see.shadow > 0.0:
 		_add_pools(trees, 2, none, Vector2(_see.shadow - 1.0, _see.shadow), true)
 		_add_pools(small, 1, none, Vector2(_see.shadow_low - 1.0, _see.shadow_low), true)
@@ -209,7 +218,7 @@ func _add_pools(list: Array[Vector2i], level: int, come: Vector2, gone: Vector2,
 
 ## Погода: wet — мокро, snow — снег, от 0 до 1. Действует на землю и все растения сразу.
 func weather(wet: float, snow: float) -> void:
-	for mat in _mats + [_land_mat]:
+	for mat in _mats:
 		mat.set_shader_parameter("wet", wet)
 		mat.set_shader_parameter("snow", snow)
 
@@ -221,8 +230,12 @@ func _process(_dt: float) -> void:
 	var at := cam.global_position
 	var ahead := -cam.global_basis.z
 	var look := Vector2(ahead.x, ahead.z).normalized()
+	var pixel := 2.0 * tan(deg_to_rad(cam.fov) * 0.5) / get_viewport().get_texture().get_height()
 	for mat in _mats:
 		mat.set_shader_parameter("eye", at)
+		mat.set_shader_parameter("pixel", pixel)
+		if get_viewport().use_taa:
+			mat.set_shader_parameter("turn", float(Engine.get_process_frames() % 32))
 	_grass_mat.set_shader_parameter("ahead", Vector2(at.x, at.z) + look * float(_see.grass) * 0.55)
 	if Vector2(at.x - _eye.x, at.z - _eye.z).length() > STEP or look.dot(_look) < 0.97:
 		_eye = at
@@ -288,6 +301,7 @@ func _build_far() -> void:
 	mat.set_shader_parameter("show", Vector4(_see.model.x, _see.model.y, _see.tree.x, _see.tree.y))
 	if Gfx.ultra:
 		mat.set_shader_parameter("gain", 1.25)
+		mat.set_shader_parameter("leaf_gain", 3.6)
 	_mats.append(mat)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -333,7 +347,8 @@ func _build_grass() -> void:
 	_grass_mat = ShaderMaterial.new()
 	_grass_mat.shader = preload("res://world/nature/forest_grass.gdshader")
 	var side: float = _see.grass * 1.6
-	_grass_mat.set_shader_parameter("land_map", _land_map())
+	_grass_mat.set_shader_parameter("land_map", _maps.land_map)
+	_grass_mat.set_shader_parameter("mean", _grass_mean())
 	_grass_mat.set_shader_parameter("land_size", ProvingGround.N * ProvingGround.CELL)
 	_grass_mat.set_shader_parameter("side", side)
 	_grass_mat.set_shader_parameter("reach", _see.grass)
@@ -364,8 +379,23 @@ func _build_grass() -> void:
 		add_child(node)
 
 
-## Для травы: R высота земли, G густота. На дороге, на площадке и в грязи травы нет.
-func _land_map() -> ImageTexture:
+## Средний цвет травинок: в него к краю уходит трава, и им же красится земля за краем.
+func _grass_mean() -> Vector3:
+	var sum := Vector3.ZERO
+	var count := 0
+	for k in 3:
+		var arrays := ForestPlants.grass(k).surface_get_arrays(0)
+		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		var bend: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+		for i in colors.size():
+			var c := colors[i]
+			sum += Vector3(c.r * c.r, c.g * c.g, c.b * c.b) * 4.0 * 0.97 * lerpf(0.62, 1.0, bend[i].x)
+		count += colors.size()
+	return sum / count
+
+
+## land_map: R высота земли, G густота травы; на дороге, на площадке и в грязи травы нет. slope_map: наклон по x и z.
+func _build_maps() -> void:
 	const N := ProvingGround.N
 	var rows: Array[PackedFloat32Array] = []
 	rows.resize(N)
@@ -387,4 +417,23 @@ func _land_map() -> ImageTexture:
 		data.append_array(row)
 	var img := Image.create_from_data(N, N, false, Image.FORMAT_RGF, data.to_byte_array())
 	img.convert(Image.FORMAT_RGH)
-	return ImageTexture.create_from_image(img)
+	_maps.land_map = ImageTexture.create_from_image(img)
+	var slopes: Array[PackedFloat32Array] = []
+	slopes.resize(N)
+	task = WorkerThreadPool.add_group_task(func(j: int) -> void:
+		var row := PackedFloat32Array()
+		row.resize(N * 2)
+		var up := rows[maxi(j - 1, 0)]
+		var down := rows[mini(j + 1, N - 1)]
+		for i in N:
+			row[i * 2] = (rows[j][maxi(i - 1, 0) * 2] - rows[j][mini(i + 1, N - 1) * 2]) / (2.0 * ProvingGround.CELL)
+			row[i * 2 + 1] = (up[i * 2] - down[i * 2]) / (2.0 * ProvingGround.CELL)
+		slopes[j] = row, N)
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	data.clear()
+	for row in slopes:
+		data.append_array(row)
+	img = Image.create_from_data(N, N, false, Image.FORMAT_RGF, data.to_byte_array())
+	img.convert(Image.FORMAT_RGH)
+	img.generate_mipmaps()
+	_maps.slope_map = ImageTexture.create_from_image(img)

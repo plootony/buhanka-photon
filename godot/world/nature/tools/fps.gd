@@ -3,6 +3,7 @@ extends Node3D
 ##   godot --path godot res://world/nature/tools/fps.tscn              лес
 ##   godot --path godot res://world/nature/tools/fps.tscn -- polygon   полигон, для сравнения
 ##   ... -- ride            только проезд;   ... -- ride noprobe   он же без отражений мира в лаке (ultra)
+##   ... -- smooth          сколько стоит сглаживание: MSAA и TAA в разных сочетаниях на двух тяжёлых видах
 ## Печатает таблицу для DOCS/Мир/Замеры.md. В столбцах «природа» — разница с тем же видом, где природа спрятана.
 
 const WARM := 2.5 ## Прогрев, с
@@ -52,6 +53,17 @@ func _run() -> void:
 	_park(thick)
 	await _look(Vector3(0.45, 1.62, 0.95), Vector3(0.45, 1.45, 10.0))
 	await get_tree().create_timer(WARM).timeout
+	if "smooth" in args:
+		for turn in 2:
+			for taa: bool in [true, false] if Gfx.ultra else [false]:
+				for msaa in 3:
+					get_viewport().use_taa = taa
+					get_viewport().msaa_3d = msaa as Viewport.MSAA
+					var title := "MSAA %d×, TAA %s, " % [1 << msaa, "да" if taa else "нет"]
+					await _measure(title + "спереди", Vector3(2.2, 1.7, 6.5), Vector3(0, 1.0, 0))
+					await _measure(title + "просека", Vector3(0, 1.7, -9.0), Vector3(0, 1.5, 30.0))
+		get_tree().quit()
+		return
 	if "ride" in args:
 		await _ride()
 		get_tree().quit()
