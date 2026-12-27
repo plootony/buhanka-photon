@@ -2,6 +2,7 @@ extends Node3D
 ## Замеры скорости. Графика — какая выбрана (override.cfg). Мерить, когда компьютер ничем не занят.
 ##   godot --path godot res://world/nature/tools/fps.tscn              лес
 ##   godot --path godot res://world/nature/tools/fps.tscn -- polygon   полигон, для сравнения
+##   ... -- ride            только проезд;   ... -- ride noprobe   он же без отражений мира в лаке (ultra)
 ## Печатает таблицу для DOCS/Мир/Замеры.md. В столбцах «природа» — разница с тем же видом, где природа спрятана.
 
 const WARM := 2.5 ## Прогрев, с
@@ -38,6 +39,10 @@ func _run() -> void:
 	Net.local_player.process_mode = Node.PROCESS_MODE_DISABLED
 	bus.set_physics_process(false)
 	bus.freeze = true
+	var args := OS.get_cmdline_user_args()
+	if "noprobe" in args:
+		for probe: ReflectionProbe in bus.find_children("*", "ReflectionProbe", true, false):
+			probe.hide()
 	add_child(cam)
 	cam.far = 300.0
 	cam.near = 0.05
@@ -47,6 +52,10 @@ func _run() -> void:
 	_park(thick)
 	await _look(Vector3(0.45, 1.62, 0.95), Vector3(0.45, 1.45, 10.0))
 	await get_tree().create_timer(WARM).timeout
+	if "ride" in args:
+		await _ride()
+		get_tree().quit()
+		return
 	await _measure("из-за руля", Vector3(0.45, 1.62, 0.95), Vector3(0.45, 1.45, 10.0))
 	await _measure("снаружи спереди", Vector3(2.2, 1.7, 6.5), Vector3(0, 1.0, 0))
 	await _measure("снаружи сзади", Vector3(-2.2, 2.0, -7.0), Vector3(0, 1.0, 0))
@@ -55,6 +64,12 @@ func _run() -> void:
 	await _measure("сверху с 30 м", Vector3(0, 30.0, -25.0), Vector3(0, 0, 10.0))
 	if forest:
 		await _ride()
+		var used := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)
+		_view.free()
+		ForestPlants.forget()
+		for i in 10:
+			await get_tree().process_frame
+		print("Видеопамяти занимает сам лес: %.0f МБ" % ((used - RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)) / 1048576.0))
 	get_tree().quit()
 
 

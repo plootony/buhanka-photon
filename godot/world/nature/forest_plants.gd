@@ -57,6 +57,11 @@ static func layers(name: String) -> Texture2DArray:
 	return _shared[name]
 
 
+## Отпустить общие текстуры, когда леса больше нет.
+static func forget() -> void:
+	_shared.clear()
+
+
 ## Деревья по порядку столбцов дальней картинки: Vector2i(вид, вариант).
 static func trees() -> Array[Vector2i]:
 	var list: Array[Vector2i] = []
