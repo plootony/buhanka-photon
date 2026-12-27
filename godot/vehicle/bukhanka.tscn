@@ -7,6 +7,17 @@
 [ext_resource type="ArrayMesh" path="res://vehicle/model/steeringwheel.res" id="m_steeringwheel"]
 [ext_resource type="ArrayMesh" path="res://vehicle/model/cabin.res" id="m_cabin"]
 [ext_resource type="ArrayMesh" path="res://vehicle/model/speedneedle.res" id="m_speedneedle"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/brakelamp.res" id="m_brakelamp"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/sidelamp.res" id="m_sidelamp"]
+[ext_resource type="Shader" path="res://vehicle/dash_screen.gdshader" id="7_screen"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/fuellamp.res" id="m_fuellamp"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/templamp.res" id="m_templamp"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/oillamp.res" id="m_oillamp"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/batterylamp.res" id="m_batterylamp"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/enginelamp.res" id="m_enginelamp"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/parklamp.res" id="m_parklamp"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/visor0.res" id="m_visor0"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/visor1.res" id="m_visor1"]
 [ext_resource type="ArrayMesh" path="res://vehicle/model/wheel.res" id="m_wheel"]
 [ext_resource type="ArrayMesh" path="res://vehicle/model/axle_f.res" id="m_axle_f"]
 [ext_resource type="ArrayMesh" path="res://vehicle/model/axle_r.res" id="m_axle_r"]
@@ -24,6 +35,9 @@
 [ext_resource type="ArrayMesh" path="res://vehicle/model/propf.res" id="m_propf"]
 [ext_resource type="ArrayMesh" path="res://vehicle/model/propr.res" id="m_propr"]
 [ext_resource type="Script" path="res://vehicle/mud_effects.gd" id="3_mud"]
+[ext_resource type="Script" path="res://vehicle/engine_sound.gd" id="4_sound"]
+[ext_resource type="Script" path="res://vehicle/engine_smoke.gd" id="5_smoke"]
+[ext_resource type="Script" path="res://vehicle/dash_lamps.gd" id="6_lamps"]
 [ext_resource type="ArrayMesh" path="res://vehicle/model/door0.res" id="m_door0"]
 [ext_resource type="ArrayMesh" path="res://vehicle/model/hood.res" id="m_hood"]
 [ext_resource type="ArrayMesh" path="res://vehicle/model/engine.res" id="m_engine"]
@@ -32,13 +46,26 @@
 [ext_resource type="ArrayMesh" path="res://vehicle/model/battery.res" id="m_battery"]
 [ext_resource type="ArrayMesh" path="res://vehicle/model/belt.res" id="m_belt"]
 [ext_resource type="ArrayMesh" path="res://vehicle/model/fueltank.res" id="m_fueltank"]
+[ext_resource type="ArrayMesh" path="res://vehicle/model/clutch.res" id="m_clutch"]
 [ext_resource type="ArrayMesh" path="res://vehicle/model/door1.res" id="m_door1"]
 [ext_resource type="ArrayMesh" path="res://vehicle/model/door2.res" id="m_door2"]
 [ext_resource type="ArrayMesh" path="res://vehicle/model/door3.res" id="m_door3"]
 [ext_resource type="ArrayMesh" path="res://vehicle/model/door4.res" id="m_door4"]
 
+[sub_resource type="ShaderMaterial" id="Mat_screen"]
+resource_local_to_scene = true
+shader = ExtResource("7_screen")
+
+[sub_resource type="QuadMesh" id="Quad_screen"]
+resource_local_to_scene = true
+material = SubResource("Mat_screen")
+size = Vector2(0.048, 0.034)
+
 [sub_resource type="BoxShape3D" id="Shape_hood_use"]
-size = Vector3(0.56, 0.24, 0.76)
+size = Vector3(0.62, 0.24, 0.76)
+
+[sub_resource type="BoxShape3D" id="Shape_visor_use"]
+size = Vector3(0.445, 0.165, 0.05)
 
 [sub_resource type="BoxShape3D" id="Shape_use_engine"]
 size = Vector3(0.5, 0.36, 0.58)
@@ -47,13 +74,19 @@ size = Vector3(0.5, 0.36, 0.58)
 size = Vector3(0.6, 0.36, 0.36)
 
 [sub_resource type="BoxShape3D" id="Shape_use_battery"]
-size = Vector3(0.2, 0.36, 0.34)
+size = Vector3(0.27, 0.28, 0.2)
 
 [sub_resource type="BoxShape3D" id="Shape_use_belt"]
 size = Vector3(0.44, 0.32, 0.14)
 
 [sub_resource type="BoxShape3D" id="Shape_use_fueltank"]
 size = Vector3(0.4, 0.5, 0.95)
+
+[sub_resource type="BoxShape3D" id="Shape_use_clutch"]
+size = Vector3(0.44, 0.46, 0.78)
+
+[sub_resource type="BoxShape3D" id="Shape_filler_use"]
+size = Vector3(0.16, 0.24, 0.26)
 
 [sub_resource type="ConvexPolygonShape3D" id="Shape_body"]
 points = PackedVector3Array(0.9500, 0.6000, 1.7000, -0.9500, 0.6000, 1.7000, 0.9500, 0.6000, -2.1000, -0.9500, 0.6000, -2.1000, 0.9500, 0.7000, 2.0600, -0.9500, 0.7000, 2.0600, 0.9500, 0.7000, -2.2500, -0.9500, 0.7000, -2.2500, 0.9700, 1.1910, 2.0826, -0.9700, 1.1910, 2.0826, 0.9700, 1.1910, -2.2374, -0.9700, 1.1910, -2.2374, 0.9300, 1.8210, 1.6026, -0.9300, 1.8210, 1.6026, 0.9300, 1.8210, -2.1674, -0.9300, 1.8210, -2.1674, 0.8900, 2.0050, 1.1326, -0.8900, 2.0050, 1.1326, 0.8900, 2.0050, -1.9574, -0.8900, 2.0050, -1.9574)
@@ -74,6 +107,12 @@ size = Vector3(0.45, 0.9, 0.9)
 [sub_resource type="BoxShape3D" id="Shape_seat_use"]
 size = Vector3(0.5, 0.55, 0.5)
 
+[sub_resource type="BoxShape3D" id="Shape_seat_back"]
+size = Vector3(0.42, 0.55, 0.2)
+
+[sub_resource type="BoxShape3D" id="Shape_bench_use"]
+size = Vector3(0.44, 0.3, 0.42)
+
 [sub_resource type="BoxShape3D" id="In_floor"]
 size = Vector3(1.818, 0.1, 4.4)
 
@@ -87,7 +126,7 @@ size = Vector3(1.818, 1.294, 0.1)
 size = Vector3(0.36, 0.4, 1.22)
 
 [sub_resource type="BoxShape3D" id="In_seat"]
-size = Vector3(0.5, 0.75, 0.6)
+size = Vector3(0.62, 0.63, 0.455)
 
 [node name="Bukhanka" type="RigidBody3D"]
 collision_layer = 1
@@ -100,6 +139,8 @@ inertia = Vector3(3040, 3280, 880)
 linear_damp_mode = 1
 angular_damp_mode = 1
 angular_damp = 0.05
+contact_monitor = true
+max_contacts_reported = 8
 script = ExtResource("1_bus")
 wheel_radius = 0.372
 max_steer_deg = 26.0
@@ -193,6 +234,13 @@ mesh = ExtResource("m_shockr_r")
 [node name="MudEffects" type="Node3D" parent="."]
 script = ExtResource("3_mud")
 
+[node name="EngineSound" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.75, 1)
+script = ExtResource("4_sound")
+
+[node name="EngineSmoke" type="Node3D" parent="."]
+script = ExtResource("5_smoke")
+
 [node name="Cab" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.14, 0)
 
@@ -200,11 +248,48 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.14, 0)
 mesh = ExtResource("m_cabin")
 
 [node name="SpeedGauge" type="Node3D" parent="Cab"]
-transform = Transform3D(-1.0000, 0, 0, 0, 0.9829, 0.1844, 0, 0.1844, -0.9829, -0.015, 1.3904, 1.5819)
+transform = Transform3D(-1, 0, 0, 0, 0.98769, 0.15643, 0, 0.15643, -0.98769, 0, 1.358, 1.5868)
+script = ExtResource("6_lamps")
 
 [node name="Needle" type="MeshInstance3D" parent="Cab/SpeedGauge"]
-transform = Transform3D(-0.7071, -0.7071, 0, 0.7071, -0.7071, 0, 0, 0, 1, 0, 0, 0)
+transform = Transform3D(-0.25882, -0.96593, 0, 0.96593, -0.25882, 0, 0, 0, 1, 0, 0, 0)
 mesh = ExtResource("m_speedneedle")
+
+[node name="FuelLamp" type="MeshInstance3D" parent="Cab/SpeedGauge"]
+visible = false
+mesh = ExtResource("m_fuellamp")
+
+[node name="TempLamp" type="MeshInstance3D" parent="Cab/SpeedGauge"]
+visible = false
+mesh = ExtResource("m_templamp")
+
+[node name="OilLamp" type="MeshInstance3D" parent="Cab/SpeedGauge"]
+visible = false
+mesh = ExtResource("m_oillamp")
+
+[node name="BatteryLamp" type="MeshInstance3D" parent="Cab/SpeedGauge"]
+visible = false
+mesh = ExtResource("m_batterylamp")
+
+[node name="EngineLamp" type="MeshInstance3D" parent="Cab/SpeedGauge"]
+visible = false
+mesh = ExtResource("m_enginelamp")
+
+[node name="ParkLamp" type="MeshInstance3D" parent="Cab/SpeedGauge"]
+visible = false
+mesh = ExtResource("m_parklamp")
+
+[node name="BrakeLamp" type="MeshInstance3D" parent="Cab/SpeedGauge"]
+visible = false
+mesh = ExtResource("m_brakelamp")
+
+[node name="SideLamp" type="MeshInstance3D" parent="Cab/SpeedGauge"]
+visible = false
+mesh = ExtResource("m_sidelamp")
+
+[node name="Screen" type="MeshInstance3D" parent="Cab/SpeedGauge"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.0037, -0.033, 0.0004)
+mesh = SubResource("Quad_screen")
 
 [node name="SteeringColumn" type="Node3D" parent="Cab"]
 transform = Transform3D(1, 0, 0, 0, 0.8046, 0.5938, 0, -0.5938, 0.8046, 0.609, 1.474, 1.439)
@@ -214,6 +299,38 @@ transform = Transform3D(1, 0, 0, 0, 0.8046, 0.5938, 0, -0.5938, 0.8046, 0.609, 1
 [node name="Mesh" type="MeshInstance3D" parent="Cab/SteeringColumn/SteeringWheel"]
 transform = Transform3D(1, 0, 0, 0, 0.8046, -0.5938, 0, 0.5938, 0.8046, 0, -0.012, -0.009)
 mesh = ExtResource("m_steeringwheel")
+
+[node name="Visor0" type="Node3D" parent="Cab"]
+transform = Transform3D(1, 0, 0, 0, -0.4695, -0.8829, 0, 0.8829, -0.4695, 0.3875, 1.922, 1.5)
+
+[node name="Mesh" type="MeshInstance3D" parent="Cab/Visor0"]
+mesh = ExtResource("m_visor0")
+
+[node name="Use" type="Area3D" parent="Cab/Visor0"]
+script = ExtResource("2_use")
+action = &"visor"
+index = 0
+target_path = NodePath("../../..")
+
+[node name="Shape" type="CollisionShape3D" parent="Cab/Visor0/Use"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.0745, 0)
+shape = SubResource("Shape_visor_use")
+
+[node name="Visor1" type="Node3D" parent="Cab"]
+transform = Transform3D(1, 0, 0, 0, -0.4695, -0.8829, 0, 0.8829, -0.4695, -0.3875, 1.922, 1.5)
+
+[node name="Mesh" type="MeshInstance3D" parent="Cab/Visor1"]
+mesh = ExtResource("m_visor1")
+
+[node name="Use" type="Area3D" parent="Cab/Visor1"]
+script = ExtResource("2_use")
+action = &"visor"
+index = 1
+target_path = NodePath("../../..")
+
+[node name="Shape" type="CollisionShape3D" parent="Cab/Visor1/Use"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.0745, 0)
+shape = SubResource("Shape_visor_use")
 
 [node name="Seats" type="Node3D" parent="."]
 
@@ -230,6 +347,10 @@ target_path = NodePath("../../..")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.08, 0.15, 0)
 shape = SubResource("Shape_seat_use")
 
+[node name="Back" type="CollisionShape3D" parent="Seats/Seat0/Use"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.45, 0.34)
+shape = SubResource("Shape_seat_back")
+
 [node name="Seat1" type="Marker3D" parent="Seats"]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -0.6, 1, 1.02)
 
@@ -243,8 +364,12 @@ target_path = NodePath("../../..")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.15, 0)
 shape = SubResource("Shape_seat_use")
 
+[node name="Back" type="CollisionShape3D" parent="Seats/Seat1/Use"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.45, 0.34)
+shape = SubResource("Shape_seat_back")
+
 [node name="Seat2" type="Marker3D" parent="Seats"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.6, 1.06, 0.33)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.31, 1.06, 0.17)
 
 [node name="Use" type="Area3D" parent="Seats/Seat2"]
 script = ExtResource("2_use")
@@ -253,11 +378,11 @@ index = 2
 target_path = NodePath("../../..")
 
 [node name="Shape" type="CollisionShape3D" parent="Seats/Seat2/Use"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.15, 0)
-shape = SubResource("Shape_seat_use")
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 0.07)
+shape = SubResource("Shape_bench_use")
 
 [node name="Seat3" type="Marker3D" parent="Seats"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.6, 1.06, 0.33)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.31, 1.06, 0.17)
 
 [node name="Use" type="Area3D" parent="Seats/Seat3"]
 script = ExtResource("2_use")
@@ -266,8 +391,8 @@ index = 3
 target_path = NodePath("../../..")
 
 [node name="Shape" type="CollisionShape3D" parent="Seats/Seat3/Use"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.15, 0)
-shape = SubResource("Shape_seat_use")
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 0.07)
+shape = SubResource("Shape_bench_use")
 
 [node name="Seat4" type="Marker3D" parent="Seats"]
 transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 0.68, 1.056, -1.12)
@@ -363,7 +488,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.959, 1.303, -0.08)
 shape = SubResource("In_wall")
 disabled = true
 
-[node name="Partition" type="CollisionShape3D" parent="InteriorShapes"]
+[node name="Front" type="CollisionShape3D" parent="InteriorShapes"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.303, 0.5966)
 shape = SubResource("In_end")
 disabled = true
@@ -384,47 +509,52 @@ shape = SubResource("In_bench")
 disabled = true
 
 [node name="SeatLeft" type="CollisionShape3D" parent="InteriorShapes"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.62, 1.076, 0.33)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.31, 0.971, 0.3)
 shape = SubResource("In_seat")
 disabled = true
 
 [node name="SeatRight" type="CollisionShape3D" parent="InteriorShapes"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.62, 1.076, 0.33)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.31, 0.971, 0.3)
 shape = SubResource("In_seat")
 disabled = true
 
 [node name="Doors" type="Node3D" parent="."]
 
 [node name="Door0" type="Node3D" parent="Doors"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.97, 0.501, 1.813)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.9027, 0.501, 1.7664)
+metadata/hinge_axis = Vector3(0.0303, 0.9964, -0.079)
 metadata/open_angle_deg = -75.0
 
 [node name="Mesh" type="MeshInstance3D" parent="Doors/Door0"]
 mesh = ExtResource("m_door0")
 
 [node name="Door1" type="Node3D" parent="Doors"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.97, 0.501, 1.813)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.9027, 0.501, 1.7664)
+metadata/hinge_axis = Vector3(-0.0303, 0.9964, -0.079)
 metadata/open_angle_deg = 75.0
 
 [node name="Mesh" type="MeshInstance3D" parent="Doors/Door1"]
 mesh = ExtResource("m_door1")
 
 [node name="Door2" type="Node3D" parent="Doors"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.97, 0.411, 0.1476)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.0047, 0.411, 0.1626)
+metadata/hinge_axis = Vector3(0.0688, 0.9976, 0.0)
 metadata/open_angle_deg = 75.0
 
 [node name="Mesh" type="MeshInstance3D" parent="Doors/Door2"]
 mesh = ExtResource("m_door2")
 
 [node name="Door3" type="Node3D" parent="Doors"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.735, 0.658, -2.235)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.7524, 0.658, -2.2558)
+metadata/hinge_axis = Vector3(0.0031, 0.9973, 0.0739)
 metadata/open_angle_deg = -100.0
 
 [node name="Mesh" type="MeshInstance3D" parent="Doors/Door3"]
 mesh = ExtResource("m_door3")
 
 [node name="Door4" type="Node3D" parent="Doors"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.735, 0.658, -2.235)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.7524, 0.658, -2.2558)
+metadata/hinge_axis = Vector3(-0.0031, 0.9973, 0.0739)
 metadata/open_angle_deg = 100.0
 
 [node name="Mesh" type="MeshInstance3D" parent="Doors/Door4"]
@@ -589,7 +719,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.617, 1.865)
 mesh = ExtResource("m_radiator")
 
 [node name="Battery" type="MeshInstance3D" parent="Units"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.488, 0.757, 0.99)
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 0.767, 0.759, 0.487)
 mesh = ExtResource("m_battery")
 
 [node name="Belt" type="MeshInstance3D" parent="Units"]
@@ -599,6 +729,10 @@ mesh = ExtResource("m_belt")
 [node name="FuelTank" type="MeshInstance3D" parent="Units"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.715, 0.54, -0.07)
 mesh = ExtResource("m_fueltank")
+
+[node name="Clutch" type="MeshInstance3D" parent="Units"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.451, 0.62)
+mesh = ExtResource("m_clutch")
 
 [node name="UnitUses" type="Node3D" parent="."]
 
@@ -623,7 +757,7 @@ target_path = NodePath("../..")
 shape = SubResource("Shape_use_radiator")
 
 [node name="BatteryUse" type="Area3D" parent="UnitUses"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.39, 0.84, 0.95)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.767, 0.8, 0.487)
 script = ExtResource("2_use")
 action = &"unit"
 index = 2
@@ -651,6 +785,24 @@ target_path = NodePath("../..")
 
 [node name="Shape" type="CollisionShape3D" parent="UnitUses/FuelTankUse"]
 shape = SubResource("Shape_use_fueltank")
+
+[node name="ClutchUse" type="Area3D" parent="UnitUses"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.49, 0.91)
+script = ExtResource("2_use")
+action = &"unit"
+index = 5
+target_path = NodePath("../..")
+
+[node name="Shape" type="CollisionShape3D" parent="UnitUses/ClutchUse"]
+shape = SubResource("Shape_use_clutch")
+
+[node name="FillerUse" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.95, 0.83, -0.107)
+script = ExtResource("2_use")
+action = &"filler"
+
+[node name="Shape" type="CollisionShape3D" parent="FillerUse"]
+shape = SubResource("Shape_filler_use")
 
 [node name="FusionSharedReplicator" type="FusionSharedReplicator" parent="."]
 owner_mode = 0

@@ -1,0 +1,7 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "Unit_clutch_lining"
+cull_mode = 2
+albedo_color = Color(0.3574912, 0.3055162, 0.25278953, 1)
+roughness = 0.85

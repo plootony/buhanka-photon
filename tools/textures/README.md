@@ -14,4 +14,12 @@
 
 Сделаны здесь:
 - `felt.jpg` — `dirty_carpet.jpg` без цвета, его делает `tools/make_cabin_face.py`;
-- `cabin_face.png` — шкала спидометра, магнитола, клавиши, значок руля; рисует `tools/make_cabin_face.py` (шрифт DejaVu).
+- `cabin_face.png` — шкала щитка, горящие лампы, магнитола, значки клавиш; рисует `tools/make_cabin_face.py` (шрифт Liberation Sans).
+- `trim_*.png` — рисунки кожи, ткани, вставки и резины с нормалями, палитра гладких деталей, значки рычагов и схема передач;
+  рисует `tools/make_trim_face.py`, берёт `tools/cabin_trim.py`.
+- `tire.png`, `tire_n.png`, `tire_s.png` — рисунок шины 225/75R16 с нормалями (full) и лёгкий (potato); рисует `tools/make_tire.py`
+  (шрифт Liberation Sans), берёт `tools/build_body.py`.
+- `tail.png`, `tail_n.png`, `tail_s.png`, `tail_in.png` — стекло заднего фонаря с нормалями (full), лёгкое (potato) и дно за стеклом;
+  рисует `tools/make_tail.py`, берёт `tools/build_body.py`.
+- `reverse.png`, `reverse_n.png`, `reverse_s.png`, `reverse_in.png` — стекло фонаря заднего хода с нормалями (full), лёгкое (potato) и отражатель
+  за ним; `number.png`, `number_n.png` — стекло подсветки номера; рисует `tools/make_reverse.py`, берёт `tools/build_body.py`.

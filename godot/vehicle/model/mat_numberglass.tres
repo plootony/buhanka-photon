@@ -1,0 +1,18 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://vehicle/model/bukhanka_number.png" id="1_ipkmy"]
+
+[resource]
+resource_name = "NumberGlass"
+render_priority = -1
+transparency = 1
+cull_mode = 2
+depth_draw_mode = 1
+albedo_texture = ExtResource("1_ipkmy")
+roughness = 0.1
+emission_enabled = true
+emission = Color(0.24780053, 0.24780053, 0.24780053, 1)
+emission_operator = 1
+emission_texture = ExtResource("1_ipkmy")
+texture_filter = 5
+metadata/_gltf_primary_texture_coord = 0

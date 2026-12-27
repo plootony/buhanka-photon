@@ -1,7 +1,7 @@
 [gd_resource type="FusionReplicationConfig" format=3]
 
 [resource]
-property_count = 12
+property_count = 16
 properties/0/path = NodePath(".:net_vid")
 properties/0/max_array_capacity = 0
 properties/0/interface_tag = ""
@@ -74,3 +74,27 @@ properties/11/interface_tag = ""
 properties/11/interpolate = 0
 properties/11/element_type = 0
 properties/11/element_class_name = ""
+properties/12/path = NodePath(".:net_engine")
+properties/12/max_array_capacity = 0
+properties/12/interface_tag = ""
+properties/12/interpolate = 0
+properties/12/element_type = 0
+properties/12/element_class_name = ""
+properties/13/path = NodePath(".:net_pour")
+properties/13/max_array_capacity = 0
+properties/13/interface_tag = ""
+properties/13/interpolate = 0
+properties/13/element_type = 0
+properties/13/element_class_name = ""
+properties/14/path = NodePath(".:net_wear")
+properties/14/max_array_capacity = 0
+properties/14/interface_tag = ""
+properties/14/interpolate = 0
+properties/14/element_type = 0
+properties/14/element_class_name = ""
+properties/15/path = NodePath(".:net_extra")
+properties/15/max_array_capacity = 0
+properties/15/interface_tag = ""
+properties/15/interpolate = 0
+properties/15/element_type = 0
+properties/15/element_class_name = ""

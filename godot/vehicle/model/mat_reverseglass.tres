@@ -1,0 +1,14 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://vehicle/model/bukhanka_reverse_s.png" id="1_4rjeh"]
+
+[resource]
+resource_name = "ReverseGlass"
+render_priority = -1
+transparency = 4
+cull_mode = 2
+depth_draw_mode = 1
+albedo_texture = ExtResource("1_4rjeh")
+roughness = 0.08
+texture_filter = 5
+metadata/_gltf_primary_texture_coord = 0

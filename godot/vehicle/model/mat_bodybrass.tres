@@ -1,0 +1,10 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "BodyBrass"
+cull_mode = 2
+albedo_color = Color(0.80946815, 0.6799757, 0.4492039, 1)
+metallic = 0.85
+roughness = 0.26
+emission_enabled = true
+emission = Color(0.17108618, 0.13721974, 0.0768655, 1)

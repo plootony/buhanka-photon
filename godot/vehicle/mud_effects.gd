@@ -3,6 +3,8 @@ extends Node3D
 ## Работает у всех игроков по одним и тем же сетевым данным машины. Сколько грязи налипло,
 ## считает владелец и отдаёт в net_dirt, поэтому опоздавший видит уже грязную машину.
 
+const OVERLAY: Shader = preload("res://world/dirt_overlay.gdshader")
+
 @export var dirt_rate := 0.06 ## Скорость загрязнения
 
 var body_dirt := 0.0
@@ -12,32 +14,64 @@ var _car: Bukhanka
 var _spray: Array[GPUParticles3D] = []
 var _body_mat: Array[ShaderMaterial] = []
 var _wheel_mat: Array[ShaderMaterial] = []
+var _hub_mat: Array[ShaderMaterial] = [] ## Ступицы FL, FR и задний мост: свои, вырез и сплющивание шины их не касаются
+var _mesh := {} ## Материал слоя → его деталь
+var _built := DisplayServer.get_name() == "headless" ## Шейдер слоя уже собран: до этого слой висит и на чистой машине
 
 
 func _ready() -> void:
 	_car = get_parent()
-	var overlay: Shader = preload("res://world/dirt_overlay.gdshader")
 	# Кузов и двери: маска по высоте считается в осях машины, у каждой двери свой сдвиг
 	var to_physics := Bukhanka.FRAME.affine_inverse()
-	_cover(_car.get_node(^"BodyMesh"), to_physics, overlay)
+	_cover(_car.get_node(^"BodyMesh"), to_physics)
 	for hinge: Node3D in _car.get_node(^"Doors").get_children():
-		_cover(hinge.get_node(^"Mesh"), to_physics * hinge.transform, overlay)
-	for i in 4:
-		var mat := ShaderMaterial.new()
-		mat.shader = overlay
-		_wheel_mat.append(mat)
-		(_car.get_node("Chassis/Wheel_" + ["FL", "FR", "RL", "RR"][i]) as MeshInstance3D).material_overlay = mat
+		_cover(hinge.get_node(^"Mesh"), to_physics * hinge.transform)
+	for wheel: String in ["FL", "FR", "RL", "RR"]:
+		_wheel_mat.append(_layer(_car.get_node("Chassis/Wheel_" + wheel)))
 		_spray.append(_make_spray())
+	for part: String in ["Hub_FL", "Hub_FR", "Axle_R"]:  # конец ступицы виден в центре колеса: пачкается вместе с ним (задние ступицы — часть моста)
+		_hub_mat.append(_layer(_car.get_node("Chassis/" + part)))
+	# Видеокарта собирает шейдер при первом показе, это полсекунды. Пусть соберёт сразу, как машина попала в кадр, а не в первой луже
+	var seen := VisibleOnScreenNotifier3D.new()
+	seen.aabb = AABB(Vector3(-0.5, 0.8, -0.5), Vector3(1.0, 1.0, 2.5))  # вперёд до стекла: видно и водителю, который смотрит на дорогу
+	seen.screen_entered.connect(_on_seen.bind(seen), CONNECT_ONE_SHOT)
+	add_child(seen)
 
 
-func _cover(mesh: MeshInstance3D, to_car: Transform3D, overlay: Shader) -> void:
+func _on_seen(seen: Node) -> void:
+	seen.queue_free()
+	await RenderingServer.frame_post_draw
+	_built = true
+
+
+func _layer(mesh: MeshInstance3D) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
-	mat.shader = overlay
+	mat.shader = OVERLAY
+	mesh.material_overlay = mat
+	_mesh[mat] = mesh
+	return mat
+
+
+func _cover(mesh: MeshInstance3D, to_car: Transform3D) -> void:
+	var mat := _layer(mesh)
 	mat.set_shader_parameter("by_height", true)
 	mat.set_shader_parameter("cab_half", 0.93)
 	mat.set_shader_parameter("to_car", to_car)
-	mesh.material_overlay = mat
 	_body_mat.append(mat)
+
+
+## Слой грязи колеса. Он есть всегда, а на колесе висит, только когда оно грязное.
+func wheel_layer(i: int) -> ShaderMaterial:
+	return _wheel_mat[i]
+
+
+## Показать, сколько грязи на детали. На чистой слой не рисуется вовсе; порог — как в шейдере.
+func show_dirt(mat: ShaderMaterial, dirt: float) -> void:
+	mat.set_shader_parameter("dirt", dirt)
+	var layer: ShaderMaterial = mat if dirt >= 0.001 or not _built else null
+	var mesh: MeshInstance3D = _mesh[mat]
+	if mesh.material_overlay != layer:
+		mesh.material_overlay = layer
 
 
 func clean() -> void:
@@ -61,11 +95,11 @@ func _physics_process(dt: float) -> void:
 		if p.emitting:
 			var back := 1.0 if roll >= 0.0 else -1.0
 			var hub := _car._hub[i] + Vector3.UP * _car.travel[i]
-			p.position = hub + Vector3(0.0, -0.2, 0.28 * back)
+			p.position = Bukhanka.FRAME * (hub + Vector3(0.0, -0.2, 0.28 * back))
 			p.amount_ratio = clampf(power, 0.08, 1.0)
 			var m: ParticleProcessMaterial = p.process_material
-			var dir := _car.frame().basis * Vector3(0.0, 0.75, back)
-			m.direction = dir.normalized()
+			# Направление — в осях узла: в мир частицы поворачивает сам Godot
+			m.direction = (Bukhanka.FRAME.basis * Vector3(0.0, 0.75, back)).normalized()
 			m.initial_velocity_min = 1.0 + 2.0 * power
 			m.initial_velocity_max = 2.5 + 7.5 * power
 		if not mine:
@@ -76,9 +110,11 @@ func _physics_process(dt: float) -> void:
 		else:
 			# На сухом протектор понемногу очищается
 			wheel_dirt[i] = maxf(wheel_dirt[i] - absf(_car.omega[i]) * dt * 0.0012, minf(wheel_dirt[i], 0.35))
-		_wheel_mat[i].set_shader_parameter("dirt", wheel_dirt[i])
+		show_dirt(_wheel_mat[i], wheel_dirt[i])
+	for i in 3:
+		show_dirt(_hub_mat[i], wheel_dirt[i] if i < 2 else (wheel_dirt[2] + wheel_dirt[3]) / 2.0)
 	for mat in _body_mat:
-		mat.set_shader_parameter("dirt", body_dirt)
+		show_dirt(mat, body_dirt)
 	if mine:
 		var packed := roundi(body_dirt * 255.0)
 		for i in 4:

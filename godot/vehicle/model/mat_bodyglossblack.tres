@@ -1,0 +1,7 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "BodyGlossBlack"
+cull_mode = 2
+albedo_color = Color(0.07440957, 0.07440957, 0.07846785, 1)
+roughness = 0.13

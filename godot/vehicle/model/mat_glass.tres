@@ -4,5 +4,5 @@
 resource_name = "Glass"
 transparency = 1
 cull_mode = 2
-albedo_color = Color(0.48452926, 0.5370987, 0.5563933, 0.32)
+albedo_color = Color(0.29337206, 0.33183005, 0.33183005, 0.16)
 roughness = 0.05

@@ -7,6 +7,7 @@ signal session_started
 signal session_failed(reason: String)
 
 const MAX_PLAYERS := 4
+const LOCAL_ID := 1 ## Номер игрока в локальном тесте
 
 # Слои физики (битовые маски), имена слоёв заданы в project.godot.
 const LAYER_WORLD := 1      # земля, деревья, корпус машины снаружи
@@ -17,7 +18,8 @@ const LAYER_ITEMS := 16     # свободные предметы и бочки
 const LAYER_BORDER := 32    # невидимые стены по краю полигона, колёса их не видят
 
 var nickname := "Игрок"
-var local_player: Node = null   # свой персонаж, его выставляет player.gd
+var offline := false            # локальный тест: один игрок, к серверам не обращаемся
+var local_player: Node = null  # свой персонаж, его выставляет player.gd
 
 var _room_name := ""
 
@@ -39,13 +41,44 @@ func start(room_name: String, nick: String) -> void:
 	Fusion.connect_to_photon("%s_%d" % [nickname, randi() % 1000000])
 
 
+## Локальный тест без Photon: играем одни, как мастер комнаты.
+func start_local(nick: String) -> void:
+	offline = true
+	nickname = nick if nick != "" else "Игрок"
+	session_started.emit()
+
+
 ## Номер игрока в комнате (0 — ещё не в комнате).
 func local_id() -> int:
-	return Fusion.get_local_player_id()
+	return LOCAL_ID if offline else Fusion.get_local_player_id()
 
 
 func is_master() -> bool:
-	return Fusion.is_master_client()
+	return offline or Fusion.is_master_client()
+
+
+# RPC. В локальном тесте всё принадлежит нам: просьба к владельцу или к себе выполняется сразу, остальных нет.
+
+## Выполнить у владельца объекта.
+func rpc_to_owner(method: Callable, ...args: Array) -> void:
+	if offline:
+		method.callv(args)
+	else:
+		Fusion.rpc_to.callv([Fusion.TARGET_OWNER, method] + args)
+
+
+## Выполнить у игрока player_id.
+func rpc_to_player(player_id: int, method: Callable, ...args: Array) -> void:
+	if not offline:
+		Fusion.rpc_to_player.callv([player_id, method] + args)
+	elif player_id == LOCAL_ID:
+		method.callv(args)
+
+
+## Разослать остальным игрокам. У себя вызывайте отдельно.
+func rpc_to_others(method: Callable, ...args: Array) -> void:
+	if not offline:
+		Fusion.rpc.callv([method] + args)
 
 
 ## В сеть уходят номера, а не ссылки на узлы: свойство типа Node, равное null
@@ -67,13 +100,16 @@ func vehicle_by_id(id: int) -> Node:
 
 
 func _on_connected(_a = null) -> void:
+	if offline:
+		return
 	var options := FusionRoomOptions.new()
 	options.max_players = MAX_PLAYERS
 	Fusion.join_or_create_room(_room_name, options)
 
 
 func _on_room_joined(_a = null, _b = null) -> void:
-	session_started.emit()
+	if not offline:
+		session_started.emit()
 
 
 func _on_connection_failed(error: String) -> void:
@@ -87,6 +123,10 @@ func _setup_input() -> void:
 	_bind(&"move_right", KEY_D)
 	_bind(&"jump", KEY_SPACE)
 	_bind(&"sprint", KEY_SHIFT)
+	_bind(&"crouch", KEY_C)  # пешком; за рулём та же C — блокировка
+	_bind(&"view", KEY_V)
+	_bind(&"free_camera", KEY_B)
+	_bind(&"sound", KEY_P)  # работает и в меню, см. game/hud.gd; N занята камерой бота
 	# Действия: что именно делает клавиша, решает взгляд, см. interaction/action_hold.gd
 	_bind(&"use", KEY_F)
 	_bind_mouse(&"hands", MOUSE_BUTTON_LEFT)
@@ -100,6 +140,8 @@ func _setup_input() -> void:
 	_bind(&"handbrake", KEY_SPACE)
 	_bind(&"boost", KEY_SHIFT)
 	_bind(&"crawl", KEY_CTRL)
+	_bind(&"gear_down", KEY_Q)
+	_bind(&"gear_up", KEY_E)
 	_bind(&"toggle_4wd", KEY_Z)
 	_bind(&"toggle_low", KEY_X)
 	_bind(&"toggle_lock", KEY_C)
@@ -128,7 +170,11 @@ func _add_event(action: StringName, ev: InputEvent) -> void:
 ## Как подписать клавишу действия в подсказке.
 func key_name(action: StringName) -> String:
 	var ev: InputEvent = InputMap.action_get_events(action)[0]
-	return "ЛКМ" if ev is InputEventMouseButton else OS.get_keycode_string((ev as InputEventKey).physical_keycode)
+	if ev is InputEventMouseButton:
+		return "ЛКМ"
+	if (ev as InputEventKey).physical_keycode == KEY_SPACE:
+		return "Пробел"
+	return OS.get_keycode_string((ev as InputEventKey).physical_keycode)
 
 
 ## Подождать после получения владения, прежде чем менять сетевые поля.

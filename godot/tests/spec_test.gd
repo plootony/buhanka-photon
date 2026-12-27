@@ -21,7 +21,7 @@ func line(loaded: bool) -> void:
 	car.four_wheel_drive = false
 	car.low_range = false
 	car.diff_lock = false
-	car.automatic = true
+	robot.on = true
 	car._set_gear(1)
 	car.place(Transform3D(Basis(), strip.position + Vector3(0, 0.62, 2900)))
 	await _ticks(300)
@@ -102,7 +102,7 @@ func _run() -> void:
 
 	await line(true)
 	await reach(50)
-	car.automatic = false
+	robot.on = false
 	car._set_gear(0)
 	var z0 := car.frame().origin.z
 	while car.speed > 0.1:

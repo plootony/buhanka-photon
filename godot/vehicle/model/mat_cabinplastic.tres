@@ -1,0 +1,8 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "CabinPlastic"
+cull_mode = 2
+vertex_color_use_as_albedo = true
+albedo_color = Color(0.17558163, 0.17184411, 0.1680183, 1)
+roughness = 0.62

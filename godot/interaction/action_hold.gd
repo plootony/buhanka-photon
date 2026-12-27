@@ -4,16 +4,16 @@ extends RefCounted
 ##
 ## Действие — словарь из make(). target — зона под прицелом или null, если прицел ни при чём (выйти, мотор).
 
-const USE := &"use"      ## то, на что смотрю
-const HANDS := &"hands"  ## то, что в руках; у водителя — мотор
+const USE := &"use"      ## то, на что смотрю: нажать — сесть, взять; удерживать — открыть, снять, поставить
+const HANDS := &"hands"  ## у водителя — мотор
 const EXTRA := &"extra"  ## второе действие с тем же объектом
 const DROP := &"drop"
 
 ## Сколько держать клавишу, с.
 const TIME := {
-	"seat": 0.4, "engine": 0.5, "rescue": 1.0,
-	"flat": 1.5, "inflate": 3.0, "tire": 4.0,
-	"belt": 1.5, "cover": 1.5, "battery": 2.0, "radiator": 3.0, "door": 3.0, "wheel": 4.0, "tank": 4.0, "motor": 6.0,
+	"seat": 0.4, "open": 0.4, "engine": 0.5, "roll": 0.4, "rescue": 1.0,
+	"flat": 1.5, "inflate": 3.0, "tire": 4.0, "pour": 3.0, "solder": 4.0, "mend": 8.0,
+	"belt": 1.5, "cover": 1.5, "battery": 2.0, "radiator": 3.0, "door": 3.0, "wheel": 4.0, "tank": 4.0, "clutch": 4.0, "motor": 6.0,
 }
 const TAP := 0.25        ## короче — это нажатие
 const LOOK_AWAY := 0.15  ## столько можно смотреть мимо, с
@@ -38,14 +38,12 @@ static func note(text: String, target: Object) -> Dictionary:
 
 
 ## Оставляет не больше одного действия на каждую клавишу и способ нажатия.
-## Действие с целью важнее действия без цели, а для предмета в руках забирает всю клавишу:
-## промахнулся мимо места для детали — мотор не заглохнет.
+## Действие с целью важнее действия без цели.
 static func resolve(actions: Array) -> Array:
 	var out := []
 	for a: Dictionary in actions:
 		var beaten := actions.any(func(b: Dictionary) -> bool:
-			return b.key == a.key and b.target != null and a.target == null \
-					and (a.key == HANDS or (b.hold > 0.0) == (a.hold > 0.0)))
+			return same_press(a, b) and b.target != null and a.target == null)
 		var taken := out.any(func(b: Dictionary) -> bool: return same_press(a, b))
 		if not beaten and not taken:
 			out.append(a)
@@ -63,6 +61,11 @@ func is_busy() -> bool:
 ## Доля удержания для кольца, 0 — кольца нет.
 func progress() -> float:
 	return clampf(_time / _hold.hold, 0.0, 1.0) if _hold and _time >= TAP and _hold.blocked == "" else 0.0
+
+
+## Какое действие сейчас держат ("" — никакого или оно запрещено).
+func held() -> StringName:
+	return _hold.id if progress() > 0.0 else &""
 
 
 func cancel() -> void:

@@ -26,12 +26,36 @@ func _extract(dir: String, file: String) -> void:
 			if not mats.has(key):
 				var path := dir + "mat_%s.tres" % key.to_lower()
 				var m := src.duplicate() as StandardMaterial3D
-				if key == "Glass":
+				if key in ["Glass", "Pane", "LensClear", "LensAmber", "LensRed", "TailAmber", "TailMiddle", "TailRed", "NumberGlass"]:
 					m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-				if key == "Felt":  # войлок кожуха: картинка повторяется по форме, развёртка исходника ему не подходит
+				if key == "ReverseGlass":  # то же, но стекло даёт тень: без неё под фонарём на двери лежит тонкий контур вместо тени
+					m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+				if key in ["CabinPlastic", "BodyPlastic", "LampReflector", "Amber", "LampRuby"] and m.normal_texture:  # зерно пластика, отражателей и цветных вставок: образец 5,5 см, по форме детали
 					m.uv1_triplanar = true
-					m.uv1_scale = Vector3.ONE * 1.7  # образец 60 см
-					m.roughness = 1.0
+					m.uv1_scale = Vector3.ONE * 18.0
+				if key in ["ReverseGlass", "NumberGlass"]:  # пишет глубину: грязь с отражателя не ложится поверх стекла, видна только та, что на стекле
+					m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS
+				if key == "Chassis":  # чёрное железо в тени не должно синеть от неба
+					m.metallic_specular = 0.2
+				if key == "Disc":  # чёрная эмаль не должна синеть; в potato небо отражается и там, куда не заглядывает
+					m.metallic_specular = 0.12 if dir == DIRS[0] else 0.3
+				if key == "Tire":  # матовая резина: иначе отражение неба светлее рисунка; рисунок виден и под острым углом
+					m.metallic_specular = 0.15
+					m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+				if key.begins_with("Tail") or key in ["ReverseGlass", "NumberGlass"]:  # сетка призмочек фонарей не должна рябить под острым углом
+					m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+				if m.transparency and (key.begins_with("Tail") or key.begins_with("Lens") or key in ["ReverseGlass", "NumberGlass"]):  # слой грязи тоже прозрачный: стекло рисуется раньше него, иначе грязь то пропадает, то появляется
+					m.render_priority = -1
+				if file == "bukhanka.glb":  # затенение углов в цвете вершин есть только у этих, остальным он не нужен
+					m.vertex_color_use_as_albedo = key in ["Felt", "BodyCoat", "BodyPaint", "BodyPanel"]
+				if key == "BodyCoat" and "ultra" in dir:  # лак поверх краски: блик даёт он, сама краска под ним почти матовая
+					m.roughness = 0.4
+					m.metallic_specular = 0.25
+					m.clearcoat_enabled = true
+					m.clearcoat = 1.0
+					m.clearcoat_roughness = 0.04
+				if key == "Seal":  # матовая резина: в щелях дверей не отсвечивает небом
+					m.metallic_specular = 0.2
 				if m.normal_texture == null:  # потато-сборка: только цвет
 					m.ao_enabled = false
 					m.ao_texture = null

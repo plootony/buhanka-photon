@@ -8,16 +8,17 @@ extends CharacterBody3D
 ## как бы ни сглаживалась сама машина.
 ##
 ## Тело (CharacterBody3D) — это физика: снаружи в мире, внутри — в отсеке салона.
-## Visual (top_level) — то, что видно, и камера: каждый кадр ставится
-## в мир, в салон едущей машины или на сиденье.
+## Visual (top_level) — то, что видно: каждый кадр ставится в мир, в салон едущей машины или на сиденье.
+## Камера идёт за ним следом: из глаз, от третьего лица или сама по себе (свободная). Вид в сеть не уходит.
 
 @export var walk_speed := 3.5
 @export var run_speed := 6.0
+@export var crouch_speed := 1.5
 @export var jump_velocity := 4.5
 @export var mouse_sensitivity := 0.0025
 @export var head_height := 1.6
 @export var seated_head_height := 0.66
-## Потолок салона низкий (около 1,25 м), поэтому внутри ходим пригнувшись.
+## Потолок салона низкий (около 1,25 м), поэтому внутри ходим пригнувшись. Присев снаружи — те же высоты.
 @export var body_height := 1.75
 @export var salon_body_height := 1.1
 @export var salon_head_height := 0.98
@@ -25,13 +26,26 @@ extends CharacterBody3D
 const ActionHold := preload("res://interaction/action_hold.gd")
 const KEYS: Array[StringName] = [ActionHold.USE, ActionHold.HANDS, ActionHold.EXTRA, ActionHold.DROP, &"respawn", &"reset_mud"]
 const HEAVY_KG := 60.0 ## Тяжелее — идём медленно
+const REACH := 2.5 ## Насколько далеко от глаз достаём, м
+const PUSH_GAP := 0.03 ## Толкая, держимся в стольких метрах от кузова: упёршись вплотную, тело дёргается
+const PUSH_AIM := 0.8 ## Толкаем, если идём не дальше 37° от оси машины
+const CROUCH_TIME := 0.15 ## За сколько глаза опускаются и поднимаются, с
+
+## Камера от третьего лица, м: пешком за правым плечом, в машине — вокруг неё.
+const SHOULDER := Vector3(0.45, 0.1, 0.0)
+const CHASE_WALK := 3.0
+const CHASE_BUS := 6.5
+const CHASE_BUS_UP := 1.9 ## Точка над машиной, вокруг которой крутится камера
+const CAMERA_RADIUS := 0.2
+const FLY_SPEED := 6.0
+const FLY_FAST := 20.0
 
 @onready var sync: Node = $FusionSharedReplicator
 @onready var visual: Node3D = $Visual
 @onready var head: Node3D = $Visual/Head
 @onready var camera: Camera3D = $Visual/Head/Camera3D
-@onready var ray: RayCast3D = $Visual/Head/Camera3D/InteractRay
-@onready var hand: Marker3D = $Visual/Head/Camera3D/Hand
+@onready var ray: RayCast3D = $Visual/Head/InteractRay
+@onready var hand: Marker3D = $Visual/Head/Hand
 @onready var name_label: Label3D = $Visual/NameLabel
 @onready var mannequin: Mannequin = $Visual/Mannequin
 @onready var shape: CollisionShape3D = $Shape
@@ -44,6 +58,8 @@ var net_local_pos := Vector3.ZERO   ## позиция в салоне, когд�
 var net_yaw := 0.0                  ## снаружи — мировой, внутри — относительно машины (сглаживаем сами)
 var net_pitch := 0.0                ## (сглаживаем сами)
 var net_seat := -1                  ## номер сиденья в net_vehicle или -1
+var net_crouch := false             ## присел (только снаружи)
+var net_push := 0                   ## толкает машину: 1 — вперёд, -1 — назад (силу считает её владелец)
 var net_nickname := "":
 	set(v):
 		net_nickname = v
@@ -77,11 +93,40 @@ var _hold := ActionHold.new()
 var _actions := []          ## что можно сделать прямо сейчас, не больше одного действия на клавишу
 var _mouse_grabbed := false
 var _focus_time := 0        ## когда окно получило фокус, мс
-var _install_timer := 0.0   ## ждём, пока владелец машины подтвердит установку детали
+var _eyes := 0.0            ## высота глаз сейчас
+var _eyes_vehicle := -1     ## и машина, к которой она относится
+var _third_person := false
+var _chase := 0.0           ## на сколько камера отъехала назад, м
+var _camera_shape := SphereShape3D.new()
+var _fly := Vector2.ZERO    ## куда смотрит свободная камера: рыскание, тангаж
+var _install_timer := 0.0   ## ждём, пока владелец машины подтвердит установку детали или заливку
+var _pour := []             ## [машина, куда, номер просьбы]: заливаю, ответа ещё нет
+var _pour_id := randi()
+var _push_bus: Bukhanka = null ## в какую машину упёрся
+var _push_x := 0.0             ## и где, поперёк неё
+var _push_yaw := 0.0           ## куда она смотрела тик назад: поворачиваемся вместе с ней
+
+## Свободная камера: летает сама, а персонаж стоит и ничего не делает.
+var free_camera := false:
+	set(v):
+		if v == free_camera:
+			return
+		if v:
+			var look := camera.global_basis.get_euler()
+			_fly = Vector2(look.y, look.x)
+		free_camera = v
+		_hold.cancel()
+## Смотрим чужой камерой (бот): свою не трогаем, вид не переключаем.
+var outside_camera := false:
+	set(v):
+		outside_camera = v
+		if v:
+			free_camera = false
 
 
 func _ready() -> void:
 	add_to_group("players")
+	_camera_shape.radius = CAMERA_RADIUS
 	shape.shape = shape.shape.duplicate()  # высота своя у каждого игрока
 	visual.top_level = true
 	camera.current = false
@@ -100,7 +145,6 @@ func _on_spawned() -> void:
 		camera.current = true
 		ray.enabled = true
 		name_label.visible = false
-		mannequin.visible = false  # себя изнутри не видим
 		_grab_mouse(true)
 	name_label.text = net_nickname
 	_apply_layers()
@@ -115,11 +159,27 @@ func _unhandled_input(event: InputEvent) -> void:
 			return  # этот щелчок только вернул мышь в игру
 		if Time.get_ticks_msec() - _focus_time < 250:
 			return  # а этот — окно
-	if event is InputEventMouseMotion and _mouse_grabbed:
+	if event is InputEventMouseMotion and _mouse_grabbed and free_camera:
+		_fly.x = wrapf(_fly.x - event.relative.x * mouse_sensitivity, -PI, PI)
+		_fly.y = clampf(_fly.y - event.relative.y * mouse_sensitivity, -1.5, 1.5)
+	elif event is InputEventMouseMotion and _mouse_grabbed:
 		net_yaw = wrapf(net_yaw - event.relative.x * mouse_sensitivity, -PI, PI)
 		net_pitch = clampf(net_pitch - event.relative.y * mouse_sensitivity, -1.4, 1.4)
 	elif event.is_action_pressed(&"ui_cancel"):
 		_grab_mouse(not _mouse_grabbed)
+	elif event.is_action_pressed(&"free_camera") and not outside_camera:
+		free_camera = not free_camera
+	elif free_camera:
+		return
+	elif event.is_action_pressed(&"view") and not outside_camera:
+		_third_person = not _third_person
+		_chase = 0.0
+	elif event.is_action_pressed(&"crouch") and net_vehicle_id == 0:
+		if net_crouch:
+			_stand_tall()
+		else:
+			net_crouch = true
+			_apply_layers()
 	else:
 		for key in KEYS:
 			if event.is_action_pressed(key):
@@ -154,7 +214,9 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
 	if _spawned:
 		_smooth_remote(delta)
-		_place_visual()
+		_place_visual(delta)
+		if _is_local:
+			_place_camera(delta)
 
 
 # ---------------------------------------------------------------- Публичное API (зовут Interactable)
@@ -184,6 +246,7 @@ func enter_vehicle(bus: Bukhanka, local_pos: Vector3) -> void:
 	net_yaw = wrapf(net_yaw - _yaw_of(bus.global_basis), -PI, PI)
 	net_local_pos = local_pos
 	net_vehicle = bus
+	net_crouch = false
 	global_position = bus.local_to_interior(local_pos)
 	velocity = Vector3.ZERO
 	_apply_layers()
@@ -213,6 +276,7 @@ func request_seat(bus: Bukhanka, seat: int) -> void:
 	bus.request_seat(seat, player_id())
 
 
+## Встать, а с переднего места — выйти. На дверь не смотрит: её проверяет действие игрока (Bukhanka.perform_seat).
 func stand_up() -> void:
 	var bus := vehicle()
 	if bus == null or net_seat < 0:
@@ -233,7 +297,7 @@ func install_held(bus: Bukhanka, slot: int) -> void:
 	if _install_timer > 0.0:
 		return
 	_install_timer = 2.0
-	bus.request_attach(slot, net_held.net_part, net_held.net_tire, player_id())
+	bus.request_attach(slot, net_held.net_part, net_held.net_state, player_id())
 
 
 func on_attach_result(why: String) -> void:
@@ -244,6 +308,35 @@ func on_attach_result(why: String) -> void:
 		var item := net_held
 		net_held = null
 		get_tree().get_first_node_in_group(&"spawner").despawn(item)
+
+
+## Вылить канистру в машину. Канистру убавим, когда владелец машины ответит, сколько принял.
+func pour_held(bus: Bukhanka, part: int) -> void:
+	if _install_timer > 0.0:
+		return
+	_pour_id = (_pour_id + 1) & 255
+	_pour = [bus, part, _pour_id]
+	_ask_pour()
+
+
+## Нет ответа — просим ещё раз с тем же номером: владелец мог смениться, а дважды одну просьбу не примут.
+func _ask_pour() -> void:
+	if not is_instance_valid(_pour[0]) or not net_held is Canister:
+		_pour = []
+		return
+	_install_timer = 2.0
+	_pour[0].request_pour(_pour[1], net_held.net_amount, _pour[2], player_id())
+
+
+func on_pour_result(id: int, taken: float, why: String) -> void:
+	if _pour.is_empty() or _pour[2] != id:
+		return  # повторный ответ
+	_pour = []
+	_install_timer = 0.0
+	if why != "":
+		_hud_toast(why)
+	elif net_held is Canister:
+		net_held.leave(net_held.net_amount - taken)
 
 
 # ---------------------------------------------------------------- Взаимодействие игрок-игрок
@@ -261,7 +354,7 @@ func perform(player: Node, _it: Interactable, id: StringName) -> void:
 		player.net_held = null
 	else:
 		# Пример RPC игроку: выполнится у владельца этого персонажа.
-		Fusion.rpc_to(Fusion.TARGET_OWNER, rpc_tap_shoulder, Net.nickname)
+		Net.rpc_to_owner(rpc_tap_shoulder, Net.nickname)
 
 
 @rpc("any_peer")
@@ -274,11 +367,15 @@ func rpc_tap_shoulder(from_name: String) -> void:
 func _local_tick(delta: float) -> void:
 	var bus := vehicle()
 	_install_timer = maxf(_install_timer - delta, 0.0)
+	if _install_timer == 0.0 and _pour:
+		_ask_pour()
 	_resolve_pending_seat(delta)
 	_check_seat_still_mine()
 	if net_seat >= 0 and bus:
 		# Сидим: тело стоит в отсеке у сиденья, коллизии выключены.
 		velocity = Vector3.ZERO
+		net_push = 0
+		_push_bus = null
 		global_position = bus.local_to_interior(bus.seat_local(net_seat).origin)
 		# Сразу держим в сети точку, где встанем: у других не будет рывка через пол.
 		net_local_pos = bus.seat_stand_local(net_seat)
@@ -288,17 +385,26 @@ func _local_tick(delta: float) -> void:
 			net_local_pos = bus.interior_to_local(global_position)
 		else:
 			net_world_pos = global_position
+	if free_camera:
+		_focus = null
+		_actions = []
+		_show_actions()
+		return
 	_update_actions()
 	_perform(_hold.tick(delta, _actions, _spot()))
 	_show_actions()
 
 
 func _walk(delta: float) -> void:
-	var input := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
+	var input := Vector2.ZERO if free_camera else Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
+	var jump := Input.is_action_just_pressed(&"jump") and not free_camera
+	if jump and net_crouch:
+		_stand_tall()
+		jump = false
 	# Внутри отсек не повёрнут, его оси совпадают с осями машины,
 	# поэтому net_yaw (относительно машины) работает без пересчёта.
 	var dir := Basis(Vector3.UP, net_yaw) * Vector3(input.x, 0.0, input.y)
-	var speed := run_speed if Input.is_action_pressed(&"sprint") else walk_speed
+	var speed := crouch_speed if net_crouch else run_speed if Input.is_action_pressed(&"sprint") else walk_speed
 	var mud := get_tree().get_first_node_in_group(&"mud") as MudField
 	var bog := -INF  # на какой высоте грязь держит человека
 	if mud and net_vehicle_id == 0 and mud.contains(global_position):
@@ -308,17 +414,59 @@ func _walk(delta: float) -> void:
 		speed *= 0.5
 	var heavy: bool = net_held != null and net_held.mass > HEAVY_KG
 	if heavy:  # двигатель в руках: еле идём и не прыгаем
-		speed = walk_speed * 0.4
+		speed = minf(speed, walk_speed * 0.4)
 	velocity.x = dir.x * speed
 	velocity.z = dir.z * speed
+	_lean_on_bus(dir, speed)
 	if in_mud:
-		velocity.y = jump_velocity if Input.is_action_just_pressed(&"jump") else clampf((bog - global_position.y) * 12.0, -2.0, 3.0)
+		velocity.y = jump_velocity if jump else clampf((bog - global_position.y) * 12.0, -2.0, 3.0)
 	elif is_on_floor():
-		if Input.is_action_just_pressed(&"jump") and not heavy:
+		if jump and not heavy:
 			velocity.y = jump_velocity
 	else:
 		velocity.y -= _gravity * delta
 	move_and_slide()
+
+
+## Упёрся в передок или корму и идёт на машину — толкает её. Держимся за одно место и поворачиваемся вместе с ней:
+## иначе на косом взгляде сползали бы вбок, а на повороте отставали.
+func _lean_on_bus(dir: Vector3, speed: float) -> void:
+	var was := _push_bus
+	net_push = 0
+	_push_bus = null
+	if net_vehicle_id != 0 or net_crouch or net_held != null or dir == Vector3.ZERO:
+		return
+	for bus: Bukhanka in get_tree().get_nodes_in_group(&"vehicles"):
+		var side := bus.push_side(self, 0.4 if bus == was else 0.1)
+		var way := (bus.global_basis.z * side).slide(Vector3.UP).normalized()
+		if side == 0 or dir.dot(way) < PUSH_AIM:
+			continue
+		_push_bus = bus
+		if bus.net_seats[0] == 0:
+			return  # на ручнике: только скажем почему
+		var x := bus.to_local(global_position).x
+		var yaw := _yaw_of(bus.global_basis)
+		if bus != was:
+			_push_x = x
+		else:
+			net_yaw = wrapf(net_yaw + yaw - _push_yaw, -PI, PI)
+		_push_yaw = yaw
+		net_push = side
+		var across := bus.global_basis.x.slide(Vector3.UP).normalized()
+		var follow := clampf(bus.speed * side + (bus.push_gap(self) - PUSH_GAP) * 30.0, -speed, speed)
+		var move := way * follow + across * clampf((_push_x - x) * 10.0, -1.5, 1.5)
+		velocity.x = move.x
+		velocity.z = move.z
+		return
+
+
+## Встать из приседа. Под низким остаёмся сидеть.
+func _stand_tall() -> void:
+	if test_move(global_transform, Vector3.UP * (body_height - salon_body_height)):
+		_hud_toast("Здесь не встать в полный рост")
+		return
+	net_crouch = false
+	_apply_layers()
 
 
 func _resolve_pending_seat(delta: float) -> void:
@@ -330,6 +478,7 @@ func _resolve_pending_seat(delta: float) -> void:
 			# Садимся прямо снаружи (передняя дверь).
 			net_yaw = wrapf(net_yaw - _yaw_of(bus.global_basis), -PI, PI)
 			net_vehicle = bus
+			net_crouch = false
 		net_seat = _pending_seat
 		_pending_bus = null
 		_apply_layers()
@@ -353,22 +502,55 @@ func _check_seat_still_mine() -> void:
 
 ## Что можно сделать прямо сейчас: с тем, на что смотрю, с тем, что в руках, и с места, где сижу.
 func _update_actions() -> void:
-	_focus = (ray.get_collider() if ray.is_colliding() else null) as Interactable
+	_focus = _look_at_target()
 	_actions = []
 	if _install_timer > 0.0:
-		return  # деталь как раз ставится, не даём её бросить или передать
+		return  # деталь как раз ставится, канистра выливается: не даём бросить или передать
 	var bus := vehicle()
 	var all := []
 	# Сидя дотягиваемся только до своей машины.
 	if _focus and (net_seat < 0 or _focus.get_target() == bus):
 		all = _focus.get_actions(self)
 	if net_seat >= 0:
-		all.append(ActionHold.make(&"stand", ActionHold.USE, "выйти" if Bukhanka.CAB_SEAT_EXIT_DOOR.has(net_seat) else "встать", ActionHold.TIME.seat))
+		all.append_array(bus.seat_actions(self))
 	if net_seat == 0:
 		all.append_array(bus.driver_actions())
 	if net_held != null:
 		all.append(ActionHold.make(&"drop", ActionHold.DROP, "положить %s" % net_held.display_name))
+	if net_vehicle_id == 0 and net_held == null and net_push == 0:
+		_add_push_note(all)
 	_actions = ActionHold.resolve(all)
+
+
+## Как толкать машину: когда больше показать нечего. А кто уже упёрся в машину на ручнике, видит почему она стоит.
+func _add_push_note(all: Array) -> void:
+	var text := _push_bus.push_text() if _push_bus else ""
+	if text == "" and all.is_empty():
+		for bus: Bukhanka in get_tree().get_nodes_in_group(&"vehicles"):
+			text = bus.push_note(head.global_position, -head.global_basis.z, REACH)
+			if text != "":
+				break
+	if text != "":
+		all.push_front(ActionHold.note(text, self))
+
+
+## На что смотрю. Достаём всегда от глаз персонажа: из-за спины выбираем цель прицелом камеры, а луч ведём к ней от глаз.
+func _look_at_target() -> Interactable:
+	ray.target_position = Vector3.FORWARD * REACH
+	if _third_person and not outside_camera:
+		var from := camera.global_position
+		var dir := -camera.global_basis.z
+		from += dir * maxf(dir.dot(head.global_position - from), 0.0)  # то, что между камерой и головой, не цель
+		var query := PhysicsRayQueryParameters3D.create(from, from + dir * (REACH + 1.0), Net.LAYER_INTERACT, [self_use.get_rid()])
+		query.collide_with_areas = true
+		query.collide_with_bodies = false
+		var hit := get_world_3d().direct_space_state.intersect_ray(query)
+		if hit.is_empty() or head.global_position.distance_to(hit.position) > REACH:
+			return null
+		var at := head.to_local(hit.position)
+		ray.target_position = at + at.normalized() * 0.05
+	ray.force_raycast_update()
+	return ray.get_collider() as Interactable
 
 
 func _perform(a: Dictionary) -> void:
@@ -378,8 +560,9 @@ func _perform(a: Dictionary) -> void:
 		_hud_toast(a.blocked)
 	elif a.target != null:
 		(a.target as Interactable).perform(self, a.id)
-	elif a.id == &"stand":
-		stand_up()
+	elif a.id in [&"stand", &"open", &"shut"]:
+		if net_seat >= 0:
+			vehicle().perform_seat(self, a.id)
 	elif a.id == &"drop":
 		net_held.drop(self)
 	else:
@@ -392,17 +575,37 @@ func _spot() -> Vector3:
 
 
 func _show_actions() -> void:
-	var lines: Array[String] = []
-	if net_seat == 0:
-		lines.append(vehicle().dash_text())
+	var hud := get_tree().get_first_node_in_group(&"hud")
+	if hud == null:
+		return
+	var lines := {}  # строка -> запрет ли это; одинаковые причины показываем один раз
 	for a: Dictionary in _actions:
-		var line: String = a.text if a.key == &"" else a.blocked if a.blocked != "" else "[%s%s]  %s" % [Net.key_name(a.key), ", удерживать" if a.hold > 0.0 else "", a.text]
-		if a.text != "" and line not in lines:
-			lines.append(line)
-	if net_seat == 0:
-		lines.append("[%s] полный привод   [%s] пониженная   [%s] блокировка   [%s, %s, удерживать] на колёса, убрать грязь"
-				% [&"toggle_4wd", &"toggle_low", &"toggle_lock", &"respawn", &"reset_mud"].map(Net.key_name))
-	_hud_actions("\n".join(lines), _hold.progress())
+		if a.text != "":
+			lines[a.text if a.key == &"" else a.blocked if a.blocked != "" else "[%s%s] %s" % [Net.key_name(a.key), ", удерживать" if a.hold > 0.0 else "", a.text]] = a.blocked != ""
+	hud.set_actions(lines, _hold.progress())
+	var driver := ""
+	if net_seat == 0 and not free_camera:
+		driver = vehicle().dash_text() + "\n" + driver_keys()
+	var keys := ""
+	if free_camera:
+		keys = "Свободная камера:   %s%s%s%s лететь   %s вверх   %s вниз   %s быстрее   %s выйти" \
+				% [&"move_forward", &"move_left", &"move_back", &"move_right", &"jump", &"crawl", &"sprint", &"free_camera"].map(Net.key_name)
+	elif net_seat != 0:
+		keys = "%s вид   %s свободная камера" % [&"view", &"free_camera"].map(Net.key_name)
+		if net_vehicle_id == 0:
+			keys = "%s %s   " % [Net.key_name(&"crouch"), "встать" if net_crouch else "присесть"] + keys
+	hud.set_keys(driver, keys)
+
+
+## Держит ключ на стартере: изношенный мотор крутят долго.
+func is_cranking() -> bool:
+	return net_seat == 0 and _hold.held() == &"engine"
+
+
+## Клавиши водителя под приборами.
+func driver_keys() -> String:
+	return "[%s, %s] передача   [%s] полный привод   [%s] пониженная   [%s] блокировка   [%s, %s, удерживать] на колёса, убрать грязь   [%s] вид" \
+			% [&"gear_down", &"gear_up", &"toggle_4wd", &"toggle_low", &"toggle_lock", &"respawn", &"reset_mud", &"view"].map(Net.key_name)
 
 
 # ---------------------------------------------------------------- Чужой игрок
@@ -439,21 +642,26 @@ func _smooth_remote(delta: float) -> void:
 	_smooth_pitch = lerpf(_smooth_pitch, net_pitch, k)
 
 
-func _place_visual() -> void:
+func _place_visual(delta: float) -> void:
 	var bus := vehicle()
+	var eyes := salon_head_height if bus or net_crouch else head_height
+	if bus and net_seat >= 0:
+		eyes = seated_head_height
+	if bus or _eyes_vehicle != net_vehicle_id:
+		_eyes = eyes  # сел, встал, вышел — сразу, плавно только присед
+	_eyes_vehicle = net_vehicle_id
+	_eyes = move_toward(_eyes, eyes, (head_height - salon_head_height) / CROUCH_TIME * delta)
+	head.position.y = _eyes
 	var xf: Transform3D
 	if bus and net_seat >= 0:
 		var seat_world := bus.global_transform * bus.seat_local(net_seat)
 		xf = Transform3D(bus.global_basis * Basis(Vector3.UP, _smooth_yaw), seat_world.origin)
-		head.position.y = seated_head_height
 	elif bus:
 		var local_pos := bus.interior_to_local(global_position) if _is_local else _smooth_pos
 		xf = Transform3D(bus.global_basis * Basis(Vector3.UP, _smooth_yaw), bus.global_transform * local_pos)
-		head.position.y = salon_head_height
 	else:
 		var pos := global_position if _is_local else _smooth_pos
 		xf = Transform3D(Basis(Vector3.UP, _smooth_yaw), pos)
-		head.position.y = head_height
 	visual.global_transform = xf
 	head.rotation.x = _smooth_pitch
 	_pose_mannequin(bus)
@@ -472,12 +680,68 @@ func _pose_mannequin(bus: Bukhanka) -> void:
 			mannequin.wheel_angle = bus.steering_wheel.rotation.y
 	else:
 		mannequin.transform = Transform3D.IDENTITY
-		mannequin.pose = Mannequin.Pose.CROUCH if bus else Mannequin.Pose.STAND
+		mannequin.pose = Mannequin.Pose.CROUCH if bus or net_crouch else Mannequin.Pose.STAND
+
+
+## Зовём после _place_visual: иначе камера отстаёт от персонажа на кадр.
+func _place_camera(delta: float) -> void:
+	var from_eyes := not _third_person and not free_camera and not outside_camera
+	mannequin.visible = not from_eyes  # себя изнутри не видим
+	if outside_camera:
+		return
+	camera.current = true
+	camera.top_level = not from_eyes
+	if from_eyes:
+		camera.transform = Transform3D.IDENTITY
+	elif free_camera:
+		_fly_camera(delta)
+	else:
+		_chase_camera(delta)
+
+
+func _fly_camera(delta: float) -> void:
+	var look := Basis.from_euler(Vector3(_fly.y, _fly.x, 0.0))
+	var side := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
+	var move := look * Vector3(side.x, 0.0, side.y) + Vector3.UP * Input.get_axis(&"crawl", &"jump")
+	var speed := FLY_FAST if Input.is_action_pressed(&"sprint") else FLY_SPEED
+	camera.global_transform = Transform3D(look, camera.global_position + move.limit_length() * speed * delta)
+
+
+## К препятствию камера прижимается сразу, а отъезжает от него плавно.
+func _chase_camera(delta: float) -> void:
+	var bus := vehicle()
+	var yaw := _smooth_yaw + (_yaw_of(bus.global_basis) if bus else 0.0)
+	var look := Basis.from_euler(Vector3(_smooth_pitch, yaw, 0.0))
+	var skip: Array[RID] = []
+	var at := head.global_position
+	if bus:
+		skip.append(bus.get_rid())
+		at = bus.global_position + Vector3.UP * CHASE_BUS_UP
+	else:
+		var side := look * SHOULDER
+		at += side * _free_way(at, side, skip)
+	var back := look.z * (CHASE_BUS if bus else CHASE_WALK)
+	var room := back.length() * _free_way(at, back, skip)
+	_chase = minf(room, lerpf(_chase, room, 1.0 - exp(-10.0 * delta)))
+	camera.global_transform = Transform3D(look, at + look.z * _chase)
+	# Прижало к самой голове — тело закрыло бы весь экран.
+	mannequin.visible = camera.global_position.distance_to(head.global_position) > 0.4
+
+
+## Какую долю пути шар камеры проходит, не упираясь в мир и машины.
+func _free_way(from: Vector3, way: Vector3, skip: Array[RID]) -> float:
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = _camera_shape
+	query.transform.origin = from
+	query.motion = way
+	query.collision_mask = Net.LAYER_WORLD
+	query.exclude = skip
+	return get_world_3d().direct_space_state.cast_motion(query)[0]
 
 
 func _apply_layers() -> void:
 	var seated := net_seat >= 0
-	var h := body_height
+	var h := salon_body_height if net_crouch else body_height
 	if net_vehicle:
 		h = seated_head_height + 0.2 if seated else salon_body_height
 	var capsule := shape.shape as CapsuleShape3D
@@ -497,12 +761,6 @@ func _apply_layers() -> void:
 static func _yaw_of(b: Basis) -> float:
 	var f := -b.z
 	return atan2(-f.x, -f.z)
-
-
-func _hud_actions(text: String, progress: float) -> void:
-	var hud := get_tree().get_first_node_in_group(&"hud")
-	if hud:
-		hud.set_actions(text, progress)
 
 
 func _hud_toast(text: String) -> void:

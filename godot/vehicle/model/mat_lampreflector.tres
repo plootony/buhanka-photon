@@ -1,0 +1,10 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "LampReflector"
+cull_mode = 2
+albedo_color = Color(0.9063318, 0.91627353, 0.91627353, 1)
+metallic = 0.45
+roughness = 0.42
+emission_enabled = true
+emission = Color(0.22091639, 0.22376983, 0.22376983, 1)

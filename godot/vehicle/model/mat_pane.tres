@@ -1,0 +1,7 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "Pane"
+transparency = 1
+albedo_color = Color(0.11207495, 0.13335153, 0.13335153, 0.5)
+roughness = 0.04

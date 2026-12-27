@@ -1,0 +1,10 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://vehicle/model/bukhanka_body_color.png" id="1_v1hw0"]
+
+[resource]
+resource_name = "BodyGloss"
+cull_mode = 2
+albedo_texture = ExtResource("1_v1hw0")
+roughness = 0.35
+metadata/_gltf_primary_texture_coord = 0

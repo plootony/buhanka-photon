@@ -97,17 +97,24 @@ func _process(_delta: float) -> void:
 func get_actions(player: Node, it: Interactable) -> Array:
 	if is_instance_valid(net_holder):
 		return [ActionHold.note("%s у %s" % [display_name, net_holder.net_nickname], it)]
+	if not _in_reach(player):
+		return []
 	return [ActionHold.make(&"take", ActionHold.USE, "взять %s" % display_name, 0.0, "Руки заняты" if player.net_held else "", it)]
 
 
 func perform(player: Node, _it: Interactable, _id: StringName) -> void:
-	if is_instance_valid(net_holder) or player.net_held != null:
+	if is_instance_valid(net_holder) or player.net_held != null or not _in_reach(player):
 		return
 	if sync.has_authority():
 		_take(player)
 	else:
 		_want_pickup = true
 		sync.want_authority(true)
+
+
+## Вещи из салона снаружи берут только через открытую дверь.
+func _in_reach(player: Node) -> bool:
+	return not is_instance_valid(net_vehicle) or net_vehicle.can_reach_salon(player)
 
 
 # ---------------------------------------------------------------- Действия держащего

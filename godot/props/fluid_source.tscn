@@ -1,0 +1,46 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://props/fluid_source.gd" id="1_source"]
+[ext_resource type="Script" path="res://interaction/interactable.gd" id="2_use"]
+
+[sub_resource type="CylinderShape3D" id="Shape"]
+radius = 0.3
+height = 0.9
+
+[sub_resource type="CylinderShape3D" id="Shape_use"]
+radius = 0.36
+height = 1.0
+
+[sub_resource type="CylinderMesh" id="Mesh"]
+top_radius = 0.3
+bottom_radius = 0.3
+height = 0.9
+radial_segments = 24
+rings = 1
+
+[node name="FluidSource" type="StaticBody3D"]
+collision_mask = 0
+script = ExtResource("1_source")
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.45, 0)
+shape = SubResource("Shape")
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.45, 0)
+mesh = SubResource("Mesh")
+
+[node name="Label" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.25, 0)
+pixel_size = 0.004
+billboard = 2
+text = "Бензин"
+font_size = 72
+outline_size = 16
+
+[node name="Use" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.45, 0)
+script = ExtResource("2_use")
+
+[node name="Shape" type="CollisionShape3D" parent="Use"]
+shape = SubResource("Shape_use")

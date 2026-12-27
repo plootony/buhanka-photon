@@ -1,0 +1,50 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://props/part_source.gd" id="1_source"]
+[ext_resource type="Script" path="res://interaction/interactable.gd" id="2_use"]
+
+[sub_resource type="BoxShape3D" id="Shape"]
+size = Vector3(0.9, 0.5, 0.9)
+
+[sub_resource type="BoxShape3D" id="Shape_use"]
+size = Vector3(0.94, 1.3, 0.94)
+
+[sub_resource type="StandardMaterial3D" id="Wood"]
+albedo_color = Color(0.36, 0.25, 0.16, 1)
+
+[sub_resource type="BoxMesh" id="Mesh"]
+material = SubResource("Wood")
+size = Vector3(0.9, 0.5, 0.9)
+
+[node name="PartSource" type="StaticBody3D"]
+collision_mask = 0
+script = ExtResource("1_source")
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.25, 0)
+shape = SubResource("Shape")
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.25, 0)
+mesh = SubResource("Mesh")
+
+[node name="Model" type="MeshInstance3D" parent="."]
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 0, 0.5, 0)
+
+[node name="Fan" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.0975, 0.363)
+
+[node name="Label" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 0)
+pixel_size = 0.0025
+billboard = 2
+text = "Деталь"
+font_size = 72
+outline_size = 16
+
+[node name="Use" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.65, 0)
+script = ExtResource("2_use")
+
+[node name="Shape" type="CollisionShape3D" parent="Use"]
+shape = SubResource("Shape_use")

@@ -7,6 +7,7 @@ extends Node
 ## Остальное (тени, эффекты, полные модели) включают сцены, когда видят Gfx.ultra.
 
 const LIGHT_MODELS := "res://vehicle/model/"
+const CAR_LAYER := 2 ## Слой отрисовки машины: по нему mirror_world отличает её от мира вокруг
 const FULL_MODELS := "res://vehicle/model_ultra/" ## Их может не быть: собираются tools/build_*.py -- full
 
 ## Настройки проекта, которые отличаются в ultra.
@@ -27,6 +28,7 @@ const ULTRA := {
 	"rendering/environment/ssao/half_size": false,
 	"rendering/environment/ssil/quality": 3,
 	"rendering/mesh_lod/lod_change/threshold_pixels": 0.5,
+	"rendering/reflections/reflection_atlas/reflection_count": 4,  # проб всего две (mirror_world), а место в видеопамяти занимают все
 }
 
 var ultra := false
@@ -109,6 +111,33 @@ func light_cabin(car: Node3D) -> void:
 		lamp.distance_fade_begin = 25.0
 		lamp.distance_fade_length = 10.0
 		car.add_child(lamp)
+
+
+## Лак кузова отражает землю и горизонт вокруг, а не одно небо. Снимок делается над крышей и без самой машины; в движении обновляется сам,
+## по одной стороне за кадр. Вторая проба, внутри кузова, пустая: в салоне остаётся прежнее отражение неба.
+func mirror_world(car: Node3D) -> void:
+	if not ultra:
+		return
+	for node: VisualInstance3D in car.find_children("*", "VisualInstance3D", true, false):
+		if not node is Light3D:
+			node.layers = CAR_LAYER
+	var outer := ReflectionProbe.new()
+	outer.size = Vector3(7, 6, 8)
+	outer.position = Vector3(0, 1.6, 0)
+	outer.origin_offset = Vector3(0, 0.9, 0)
+	outer.max_distance = 150.0
+	outer.cull_mask = ~CAR_LAYER & 0xFFFFF
+	outer.enable_shadows = false
+	outer.blend_distance = 0.5
+	var inner := ReflectionProbe.new()
+	inner.size = Vector3(1.7, 1.26, 3.8)
+	inner.position = Vector3(0, 1.42, 0)
+	inner.cull_mask = 0
+	inner.blend_distance = 0.02
+	for probe: ReflectionProbe in [outer, inner]:
+		probe.reflection_mask = CAR_LAYER
+		probe.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
+		car.add_child(probe)
 
 
 ## Выбрать графику и перезапустить игру. Возвращает текст ошибки или пусто.

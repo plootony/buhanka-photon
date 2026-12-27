@@ -13,21 +13,23 @@ const CONFIGS := {
 	"res://player/player_sync.tres": [
 		["net_vehicle_id", NONE, 0], ["net_world_pos", NONE, 0], ["net_local_pos", NONE, 0],
 		["net_yaw", NONE, 0], ["net_pitch", NONE, 0], ["net_seat", NONE, 0],
-		["net_nickname", NONE, 0],
+		["net_nickname", NONE, 0], ["net_crouch", NONE, 0], ["net_push", NONE, 0],
 	],
 	"res://vehicle/bukhanka_sync.tres": [
 		["net_vid", NONE, 0], ["net_steer", NONE, 0], ["net_throttle", NONE, 0], ["net_brake", NONE, 0],
 		["net_seats", NONE, 8], ["net_doors", NONE, 0], ["net_parts", NONE, 0], ["net_tires", NONE, 0],
 		["net_travel", NONE, 0], ["net_omega", NONE, 0], ["net_drive", NONE, 0], ["net_dirt", NONE, 0],
+		["net_engine", NONE, 0], ["net_pour", NONE, 0], ["net_wear", NONE, 0], ["net_extra", NONE, 0],
 	],
 	"res://items/item_sync.tres": [
 		["net_holder_id", NONE, 0], ["net_vehicle_id", NONE, 0],
 		["net_local_pos", NONE, 0], ["net_local_rot", NONE, 0],
+		["net_fluid", NONE, 0], ["net_amount", NONE, 0],
 	],
 	"res://props/barrel_sync.tres": [["net_ready", NONE, 0]],
 	"res://parts/part_sync.tres": [
 		["net_holder_id", NONE, 0], ["net_vehicle_id", NONE, 0],
-		["net_local_pos", NONE, 0], ["net_local_rot", NONE, 0], ["net_part", NONE, 0], ["net_tire", NONE, 0],
+		["net_local_pos", NONE, 0], ["net_local_rot", NONE, 0], ["net_part", NONE, 0], ["net_state", NONE, 0],
 	],
 }
 

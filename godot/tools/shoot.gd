@@ -92,8 +92,8 @@ func pose(doors := 0, tire := UazBody.Tire.OK, dirt := 0.0, on_side := false) ->
 	if tire == UazBody.Tire.NONE and not on_side:
 		car.position.y = 0.30  # как на подставках: ступицы видно
 	var mud := car.get_node("MudEffects")
-	for m: ShaderMaterial in mud._body_mat + mud._wheel_mat:
-		m.set_shader_parameter("dirt", dirt)
+	for m: ShaderMaterial in mud._body_mat + mud._wheel_mat + mud._hub_mat:
+		mud.show_dirt(m, dirt)
 
 
 ## Снимок. from, to — в осях машины (x влево, y вверх, z вперёд), если машина не на боку.

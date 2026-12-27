@@ -1,0 +1,8 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "Nut"
+cull_mode = 2
+albedo_color = Color(0.7483791, 0.7014107, 0.6342527, 1)
+metallic = 0.85
+roughness = 0.32

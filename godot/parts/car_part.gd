@@ -1,7 +1,7 @@
 class_name CarPart
 extends PickupItem
 ## Снятая с машины деталь (колесо, дверь, агрегат или кожух мотора). Носится, бросается и передаётся как любой предмет,
-## а на пустое место машины ставится удержанием ЛКМ. Вид и коллизия зависят от net_part.
+## а на пустое место машины ставится удержанием F. Вид и коллизия зависят от net_part.
 
 const WHEEL_MESH := preload("res://vehicle/model/wheel.res")
 const DOOR_MESHES: Array[Mesh] = [
@@ -10,11 +10,11 @@ const DOOR_MESHES: Array[Mesh] = [
 	preload("res://vehicle/model/door4.res"),
 ]
 
-## По порядку Bukhanka.UNITS
+## По порядку Bukhanka.UNIT_PARTS
 const UNIT_MESHES: Array[Mesh] = [
 	preload("res://vehicle/model/engine.res"), preload("res://vehicle/model/radiator.res"),
 	preload("res://vehicle/model/battery.res"), preload("res://vehicle/model/belt.res"),
-	preload("res://vehicle/model/fueltank.res"),
+	preload("res://vehicle/model/fueltank.res"), preload("res://vehicle/model/clutch.res"),
 ]
 
 const COVER_MESH := preload("res://vehicle/model/hood.res")
@@ -30,12 +30,14 @@ var net_part := -1:
 			_build()
 
 
-## Покрышка снятого колеса, тот же байт, что в Bukhanka.net_tires.
-var net_tire := 0:
+## Что деталь унесла с собой, байт: колесо — покрышку (из Bukhanka.net_tires), бак — топливо, двигатель — ресурс
+## и следующим байтом масло (EngineState.pack_engine), аккумулятор — заряд, радиатор, ремень и диск сцепления — исправность.
+## У агрегата 0 — мёртвый, new_state() — новый: созданному с нуля задайте.
+var net_state := 0:
 	set(v):
-		if net_tire == v:
+		if net_state == v:
 			return
-		net_tire = v
+		net_state = v
 		if is_node_ready():
 			_build()
 
@@ -51,20 +53,31 @@ func _build() -> void:
 	if net_part < 0:
 		return
 	var wheel := Bukhanka.is_wheel(net_part)
-	var unit := net_part - Bukhanka.Part.ENGINE if Bukhanka.is_unit(net_part) else -1
+	var unit := Bukhanka.unit_index(net_part)
 	var cover := net_part == Bukhanka.Part.COVER
 	var mesh: Mesh = COVER_MESH if cover else WHEEL_MESH if wheel else UNIT_MESHES[unit] if unit >= 0 else DOOR_MESHES[net_part - Bukhanka.Part.DOOR_0]
-	var tire := net_tire & 3 if wheel else 0
+	var tire := net_state & 3 if wheel else 0
 	var box := mesh.get_aabb()
 	var center := box.get_center()
 	display_name = "кожух мотора" if cover else ["колесо", "спущенное колесо", "диск без покрышки"][tire] if wheel else Bukhanka.UNITS[unit][0] if unit >= 0 else "дверь"
+	if net_part == Bukhanka.Part.RADIATOR and share() < EngineState.LEAK_BELOW:
+		display_name = "пробитый радиатор"
+	elif net_part == Bukhanka.Part.ENGINE and share() < EngineState.SMOKES:
+		display_name = "изношенный двигатель" if share() > 0.0 else "заклинивший двигатель"
+	elif net_part == Bukhanka.Part.BATTERY and share() < EngineState.CRANK_MIN:
+		display_name = "севший аккумулятор"
+	elif net_part == Bukhanka.Part.BELT and share() < 0.5:
+		display_name = "изношенный ремень"
+	elif net_part == Bukhanka.Part.CLUTCH and share() < EngineState.CLUTCH_WORN:
+		display_name = "изношенный диск сцепления" if share() > 0.03 else "сгоревший диск сцепления"
 	mass = Bukhanka.COVER_MASS if cover else (20.0 if tire == UazBody.Tire.RIM else 37.0) if wheel else Bukhanka.UNITS[unit][2] if unit >= 0 else 25.0
 	_light_mesh = mesh
 	($Mesh as MeshInstance3D).mesh = Gfx.mesh(mesh)
 	if wheel:
 		TireLook.apply($Mesh, tire)
-	if net_part == Bukhanka.Part.ENGINE:
+	if net_part == Bukhanka.Part.ENGINE and not $Mesh.has_node(^"Fan"):
 		var fan := MeshInstance3D.new()  # на машине вентилятор крутится, поэтому он отдельной моделью
+		fan.name = &"Fan"
 		fan.mesh = Gfx.mesh(FAN_MESH)
 		fan.position = Vector3(0.0, 0.0975, 0.363)
 		$Mesh.add_child(fan)
@@ -87,6 +100,24 @@ func _build() -> void:
 	center_of_mass = center
 
 
+## net_state новой детали со склада.
+static func new_state(part: int) -> int:
+	return EngineState.NEW_ENGINE if part == Bukhanka.Part.ENGINE else 255
+
+
+## Заряд, топливо, ресурс или исправность агрегата, 0..1 — младший байт net_state.
+func share() -> float:
+	return (net_state & 255) / 255.0
+
+
+func get_actions(player: Node, it: Interactable) -> Array:
+	var out := super(player, it)
+	var wear := Bukhanka.wear_text(net_part, share(), (net_state >> 8 & 255) / 255.0)
+	if out and wear and not is_instance_valid(net_holder):
+		out.append(ActionHold.note(wear, it))
+	return out
+
+
 ## На какой высоте деталь стоит на полу салона.
 func rest_height(bus: Bukhanka) -> float:
 	return bus.FLOOR_Y - _light_mesh.get_aabb().position.y
@@ -99,5 +130,6 @@ func held_transform(hand: Transform3D) -> Transform3D:
 	# Агрегат несём ниже и дальше, чем он больше; повёрнут боком, поэтому глубина — это box.size.x.
 	var low := maxf(0.35, box.size.y / 2 + 0.12) if Bukhanka.is_cabin_part(net_part) else 0.35
 	var far := maxf(0.45, box.size.x / 2 + 0.25) if Bukhanka.is_cabin_part(net_part) else 0.45
-	var grip := hand * Transform3D(Basis(Vector3.UP, PI / 2), Vector3(0.0, -low, -far))
+	var turn := 0.4 if net_part == Bukhanka.Part.CLUTCH else PI / 2  # тонкий диск боком не разглядеть
+	var grip := hand * Transform3D(Basis(Vector3.UP, turn), Vector3(0.0, -low, -far))
 	return grip * Transform3D(Basis.IDENTITY, -center)

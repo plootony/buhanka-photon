@@ -1,9 +1,9 @@
-"""Агрегаты по чертежам: двигатель УМЗ-451М, вентилятор, ремень, радиатор, аккумулятор, бензобак.
+"""Агрегаты по чертежам: двигатель УМЗ-451М, вентилятор, ремень, радиатор, аккумулятор, бензобак, диск сцепления.
     blender -b --factory-startup -P tools/build_units.py -- potato [картинка.png]   (слабый ПК: одна текстура 1024)
     blender -b --factory-startup -P tools/build_units.py -- full   [картинка.png]   (2048, нормали и блеск)
 Размеры и источники: DOCS/Агрегаты УАЗ-452.md. Краска, ржавчина и грязь запекаются из tools/textures (CC0) в одну текстуру.
 Свои модели: положите в godot/vehicle/model/units.glb объекты с теми же именами (Engine, Fan, Belt, Radiator, Battery,
-FuelTank), начало координат как здесь, вперёд по ходу машины — +Z в Godot (−Y в Blender). Затем импорт и extract_model.gd.
+FuelTank, Clutch), начало координат как здесь, вперёд по ходу машины — +Z в Godot (−Y в Blender). Затем импорт и extract_model.gd.
 """
 import bpy, bmesh, os, sys, math
 from mathutils import Matrix, Vector
@@ -28,11 +28,20 @@ LOOK = {
     "lead": ((.120, .118, .115), .6, .60, .0, .9, (.24, .24, .24), "rusty_metal_sheet"),
     "rust": ((.075, .040, .022), .1, .85, 1.0, .7, (.15, .08, .04), "rust_coarse_01"),
     "rubber": ((.016, .015, .014), .0, .85, .0, 1.0, (.035, .032, .028), "green_metal_rust"),
+    "plastic": ((.080, .082, .085), .0, .45, .0, .18, (.12, .12, .125), "rusty_metal_sheet"),       # корпус аккумулятора: серый (13.jpg)
+    "bright": ((.42, .42, .40), .8, .35, .0, .2, (.5, .5, .48), "rusty_metal_sheet"),
+    "label": ((.58, .58, .55), .0, .5, .0, .1, (.58, .58, .55), "rusty_metal_sheet"),
+    "orange": ((.62, .17, .02), .0, .5, .0, .1, (.62, .17, .02), "rusty_metal_sheet"),
 }
 MATS = {k: bpy.data.materials.new("Slot_" + k) for k in LOOK}
 MATS["belt"] = bpy.data.materials.new("Unit_belt")
 MATS["belt"].use_nodes = True
 next(n for n in MATS["belt"].node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs["Base Color"].default_value = (.018, .017, .016, 1)
+for q, color, metal, rough in (("steel", (.20, .19, .18), .35, .5), ("lining", (.105, .076, .052), 0, .85), ("spring", (.07, .085, .115), .3, .45)):
+    m = MATS["clutch_" + q] = bpy.data.materials.new("Unit_clutch_" + q)
+    m.use_nodes = True
+    b = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs
+    b["Base Color"].default_value, b["Metallic"].default_value, b["Roughness"].default_value = (*color, 1), metal, rough
 SLOTS = list(MATS)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import meshkit as mk
@@ -199,7 +208,7 @@ for s in (-1, 1):
     box("black", (min(s * .256, s * .270), -.165, -.034), (max(s * .256, s * .270), .20, .034))
     for y in (-.09, .03, .15):
         box("black", (min(s * .270, s * .2855), y - .015, -.012), (max(s * .270, s * .2855), y + .015, .012))
-    box("black", (s * .11 - .027, -.283, -.025), (s * .11 + .027, -.195, .025), .008)
+    box("black", (s * .11 - .027, -.222, -.025), (s * .11 + .027, -.195, .025), .008)
 turned("black", (0, .25, 0), (0, 1, 0), ((0, .024), (.018, .024)), 16)
 turned("lead", (0, .266, 0), (0, 1, 0), ((0, .032), (.012, .032), (.017, .022)), 16)
 tube("black", [(-.145, .228, -.03), (-.145, .228, -.102)], .019, 16)           # верхний патрубок 38
@@ -207,22 +216,37 @@ tube("black", [(.215, -.188, -.03), (.215, -.188, -.102)], .022, 16)           #
 turned("lead", (.215, -.188, .03), (0, 0, 1), ((0, .012), (.012, .012)), 6)
 done("Radiator")
 
-# ------------------------------------------------------------------ Аккумулятор 6СТ-60: 242×175×190, длинной стороной вдоль машины
-box("rubber", (-.082, -.095, -.116), (.082, .045, .116))
-box("rubber", (-.0875, .035, -.121), (.0875, .062, .121))
-box("rubber", (-.0875, -.095, -.121), (.0875, -.083, .121))
-for k in range(5):
-    for s in (-1, 1):
-        box("rubber", (min(s * .080, s * .0865), -.085, -.0815 + k * .04), (max(s * .080, s * .0865), .037, -.0755 + k * .04))
+# ------------------------------------------------------------------ Аккумулятор 6СТ-60: 242×175×190, клеммы вдоль стороны x > 0
+# Серый пластиковый корпус (13.jpg): книзу уже, крышка с отбортовкой и шестью пробками, наклейка, прижим за бурт у дна.
+def tub(y, dx, dz, r=.008):
+    """Скруглённый прямоугольник на высоте y: полуширины dx и dz."""
+    n = 4 if FULL else 2
+    return [(sx * (dx - r) + r * math.cos(a), y, sz * (dz - r) + r * math.sin(a))
+            for sx, sz, a0 in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270)) for a in (math.radians(a0 + 90 * k / n) for k in range(n + 1))]
+loft("plastic", [tub(-.095, .082, .1145), tub(-.080, .082, .1145), tub(-.079, .0775, .110), tub(.038, .081, .1145)], bevel=.001 if FULL else 0)
+loft("plastic", [tub(.030, .0855, .119), tub(.044, .0855, .119), tub(.046, .0835, .117), tub(.064, .0825, .116), tub(.070, .078, .1115)], bevel=.001 if FULL else 0)   # крышка
+loft("plastic", [tub(.069, .034, .106, .006), tub(.0735, .032, .104, .006)], bevel=0)                          # площадка пробок
 for k in range(6):
-    z = -.10 + k * .04
-    turned("lead", (0, .06, z), (0, 1, 0), ((0, .013), (.012, .013), (.016, .008)), 12)
-for k in range(5):                                                             # свинцовые перемычки
-    x = .048 if k % 2 else -.048
-    soft("lead", (x - .013, .058, -.096 + k * .04), (x + .013, .073, -.064 + k * .04), .005)
-for z, m in ((-.10, "red"), (.10, "lead")):
-    turned("lead", (.055, .06, z), (0, 1, 0), ((0, .011), (.035, .009)), 12)
-    turned(m, (.055, .068, z), (0, 1, 0), ((0, .016), (.012, .016)), 12)
+    z = -.0875 + k * .035
+    turned("plastic", (0, .0725, z), (0, 1, 0), ((0, .0135), (.0025, .0135), (.0035, .0115), (.0022, .0105)), 20 if FULL else 8, 0)
+    for a, b in ((.007, .0014), (.0014, .007)):                                # крестовой шлиц
+        box("rubber", (-a, .0745, z - b), (a, .0757, z + b))
+for k in range(7 if FULL else 0):                                                             # рёбра по бокам
+    for s in (-1, 1):
+        box("plastic", (min(s * .078, s * .0835), -.076, -.0915 + k * .030), (max(s * .078, s * .0835), .028, -.0885 + k * .030))
+box("label", (-.071, .0700, -.050), (-.037, .0708, .012))
+box("orange", (-.071, .0702, -.050), (-.037, .0711, -.034))
+for k, w in enumerate((.040, .034, .022)):                                     # строчки на наклейке, без марок
+    box("rubber", (-.045 - .008 * k, .0705, .008 - w), (-.0435 - .008 * k, .0712, .008))
+for z, m in ((-.10, "bright"), (.10, "red")):                                   # клеммы: минус у борта, плюс ближе к проходу
+    loft("plastic", [tub(q, .013, .013, .004) for q in (.066, .074)], bevel=0)
+    V[-len(tub(0, .1, .1)) * 2:] = [(x + .055, y, w + z) for x, y, w in V[-len(tub(0, .1, .1)) * 2:]]
+    turned("lead", (.055, .072, z), (0, 1, 0), ((0, .0095), (.018, .0085)), 14)
+    turned(m, (.055, .073, z), (0, 1, 0), ((0, .0125), (.003, .0125)), 14)
+for s in (-1, 1):                                                              # прижим: планка поперёк крышки и шпильки до дна
+    tube("bright", [(s * .092, -.088, .078), (s * .092, .078, .078)], .003, 8)
+    turned("bright", (s * .092, .076, .078), (0, 1, 0), ((0, .007), (.006, .007)), 6)
+box("black", (-.098, .0705, .068), (.098, .0755, .088))
 done("Battery")
 
 # ------------------------------------------------------------------ Бензобак 56 л: 1025×340×165
@@ -263,6 +287,41 @@ SKINMAT = mk.skin("Units", MAPS, SKIN)
 used = sum(p.area for o in SKIN for p in o.data.polygons)
 print("Текстура", SIZE, "поверхность %.2f м2" % used)
 
+# ------------------------------------------------------------------ Диск сцепления 225×150, ось — Z
+# Без общей текстуры и только после запекания: иначе он затенил бы двигатель и весь атлас стал бы другим.
+def ring(mat, r0, r1, z0, z1, n, bevel=0):
+    turned(mat, (0, 0, 0), (0, 0, 1), ((z0, r0), (z0, r1), (z1, r1), (z1, r0), (z0, r0)), n, bevel, caps=False)
+def around(r, n, shift=0.0):
+    return [(r * math.cos(a), r * math.sin(a), a) for a in ((k + shift) * 2 * math.pi / n for k in range(n))]
+N = 64 if FULL else 28
+ring("clutch_steel", .030, .1115, -.0009, .0009, N)
+for s in (-1, 1):
+    if FULL:                                                                   # накладка с канавками
+        for _, _, a in around(1, 16):
+            arc = [a + math.radians(.7 + 21.1 * k / 4) for k in range(5)]
+            loft("clutch_lining", [[(q * math.cos(t), q * math.sin(t), s * z) for q, z in ((.075, .0009), (.1125, .0009), (.1125, .0045), (.075, .0045))] for t in arc], bevel=0)
+    else:
+        ring("clutch_lining", .075, .1125, *sorted((s * .0009, s * .0045)), N)
+    for q in (.085, .102) if FULL else ():                                     # заклёпки утоплены в накладку
+        bolts("clutch_steel", [(x, y, s * .0042) for x, y, _ in around(q, 16, .5)], (0, 0, s), .0028, .0005)
+    ring("clutch_steel", .018, .062, *sorted((s * .0045, s * .0065)), N, .0005)  # пластины гасителя
+    bolts("clutch_steel", [(x, y, s * .0065) for x, y, _ in around(.040, 6)], (0, 0, s), .005, .002)
+ring("clutch_steel", .0145, .022, -.020, .024, 32 if FULL else 16, .001)       # ступица
+if FULL:                                                                       # шлицы
+    for x, y, a in around(.0140, 10):
+        c_, s_ = math.cos(a), math.sin(a)
+        loft("clutch_steel", [[(x + q * c_ - h * s_, y + q * s_ + h * c_, z) for q, h in ((-.0018, -.0015), (.001, -.002), (.001, .002), (-.0018, .0015))] for z in (-.019, .023)], bevel=0)
+for x, y, a in around(.047, 6, .5):                                            # пружины в окнах
+    u = Vector((-math.sin(a), math.cos(a), 0))
+    c = Vector((x, y, 0))
+    if FULL:
+        o = Vector((math.cos(a), math.sin(a), 0))
+        coil = [c + u * (.026 * (k / 40 - .5)) + (o * math.cos(k * .942) + Vector((0, 0, math.sin(k * .942)))) * .0078 for k in range(41)]
+        tube("clutch_spring", coil, .0016, 5)
+    else:
+        turned("clutch_spring", c - u * .013, u, ((0, .0088), (.026, .0088)), 8, 0)
+done("Clutch", smooth=35)
+
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_yup=True, export_animations=False)
 
@@ -280,7 +339,8 @@ if PICTURE:
     E3 = ("Engine", "Fan", "Belt")
     copy(E3, (-1.6, 0, 1.0), math.pi / 2); copy(E3, (0, 0, 1.0), -math.pi / 2); copy(E3, (1.3, 0, 1.0), 0); copy(E3, (2.6, 0, 1.0), .6)
     copy(("Radiator",), (-1.6, 0, 0), math.pi + .35); copy(("Battery",), (-.6, -.3, 0), 1.0); copy(("FuelTank",), (.6, 0, 0), 1.1); copy(("Belt",), (1.6, 0, -.05), .3); copy(E3, (2.6, 0, -.05), 2.5)
-    for q in ("Engine", "Fan", "Belt", "Radiator", "Battery", "FuelTank"):
+    copy(("Clutch",), (1.6, 0, -.5), .5)
+    for q in ("Engine", "Fan", "Belt", "Radiator", "Battery", "FuelTank", "Clutch"):
         ob[q].hide_render = True
     cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam")); sc.collection.objects.link(cam); sc.camera = cam
     cam.data.type = "ORTHO"; cam.data.ortho_scale = 5.4

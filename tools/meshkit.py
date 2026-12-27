@@ -381,3 +381,20 @@ def skin(name, maps, objs):
         for p in o.data.polygons:
             p.material_index = 0
     return m
+
+
+def grain(name, size=256, cell=.055):
+    """Карта нормалей зерна литого пластика, бесшовная; size точек на cell метров."""
+    import numpy as np
+    rng = np.random.default_rng(452)
+    f = np.hypot(*np.meshgrid(np.fft.fftfreq(size) * size, np.fft.fftfreq(size) * size))
+    h = np.fft.ifft2(np.fft.fft2(rng.standard_normal((size, size))) * np.exp(-((f - 52) / 22) ** 2)).real
+    h = np.tanh(h / h.std() * .9)
+    dx, dy = (np.roll(h, -1, k) - np.roll(h, 1, k) for k in (1, 0))
+    n = np.dstack([-dx * .22, -dy * .22, np.ones_like(h)])
+    n /= np.linalg.norm(n, axis=2, keepdims=True)
+    im = bpy.data.images.new(name, size, size)
+    im.colorspace_settings.name = "Non-Color"
+    im.pixels.foreach_set(np.dstack([n * .5 + .5, np.ones((size, size))]).astype(np.float32).ravel())
+    im.pack()
+    return im

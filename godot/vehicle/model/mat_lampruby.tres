@@ -1,0 +1,8 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "LampRuby"
+cull_mode = 2
+albedo_color = Color(0.5657284, 0.050708726, 0.086104214, 1)
+metallic = 0.5
+roughness = 0.3

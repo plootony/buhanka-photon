@@ -1,9 +1,10 @@
 extends Node3D
 ## Автотесты езды без сети: физика машины, полигон и грязь. Перенесены из прошлого проекта.
+## Передачи переключает робот (game/robot_driver.gd), механика без него — tests/gear_test.gd.
 ##   godot --headless --fixed-fps 120 --path godot tests/drive_test.tscn            (все подряд)
 ##   godot --headless --fixed-fps 120 --path godot tests/drive_test.tscn -- mud     (одна группа)
 ## Группы: road, hills, twist, bumps, mud, deep, deep2, dig, slope, wheels, wear,
-## modes_engine (снят ремень, мотор заглушен), modes_missing и modes_one (нет колёс), modes_rims (голые диски),
+## modes_engine (снят аккумулятор, мотор заглушен), modes_missing и modes_one (нет колёс), modes_rims (голые диски),
 ## modes_kick (раскрученная ступица), modes_switch, modes_switch2, modes_switch3 (щёлканье режимами), modes_whole (целая машина).
 
 const GROUPS := {
@@ -21,6 +22,8 @@ const MUD_FMT := "выехал=%s за %.1f с, z=%.1f, глубина %.2f м, 
 
 var car: Bukhanka
 var ground: ProvingGround
+var robot := RobotDriver.new() ## Переключает передачи за водителя
+var order := Vector3.ZERO ## Что просит drive()
 var failed := 0
 
 
@@ -39,7 +42,9 @@ func _ready() -> void:
 	car.set_physics_process(false)
 	car.get_node("MudEffects").set_physics_process(false)
 	car.engine_on = true
-	get_tree().physics_frame.connect(func() -> void: car._simulate(1.0 / 120.0))
+	get_tree().physics_frame.connect(func() -> void:
+		robot.drive(car, order, 1.0 / 120.0)
+		car._simulate(1.0 / 120.0))
 	_run.call_deferred()
 
 
@@ -66,7 +71,7 @@ func _ticks(n: int) -> void:
 
 
 func drive(x: float, y := 0.0, hand := 0.0) -> void:
-	car.override_input = Vector3(x, y, hand)
+	order = Vector3(x, y, hand)
 
 
 func put(x: float, z: float, yaw := 0.0, awd := false, low := false, lock := false) -> void:
@@ -554,16 +559,17 @@ func top_speed(states: Array, awd: bool, low: bool, lock: bool, keys: Array = []
 func _engine_needs() -> void:
 	set_tires([0, 0, 0, 0])
 	check("Всё на месте: мотору всего хватает", car.missing_for_engine() == "", car.dash_text())
-	for it: Array in [[Bukhanka.Part.BELT, "ремня"], [Bukhanka.Part.ENGINE, "двигателя"],
+	for it: Array in [[Bukhanka.Part.ENGINE, "двигателя"],
 			[Bukhanka.Part.BATTERY, "аккумулятора"], [Bukhanka.Part.FUEL_TANK, "бензобака"]]:
 		car.net_parts = car.ALL_PARTS & ~(1 << it[0])
 		check("Без %s мотор не работает" % it[1], car.missing_for_engine() != "" and it[1] in car.dash_text(), car.dash_text())
-	car.net_parts = car.ALL_PARTS & ~(1 << Bukhanka.Part.RADIATOR)
-	check("Без радиатора мотор работает", car.missing_for_engine() == "", car.dash_text())
+	for it: Array in [[Bukhanka.Part.RADIATOR, "радиатора"], [Bukhanka.Part.BELT, "ремня"]]:
+		car.net_parts = car.ALL_PARTS & ~(1 << it[0])
+		check("Без %s мотор работает" % it[1], car.missing_for_engine() == "", car.dash_text())
 	whole_again()
 
 
-## Ремень снят, газ в пол, водитель щёлкает режимами: ехать не на чем
+## Аккумулятор снят, газ в пол, водитель щёлкает режимами: ехать не на чем
 func _dead_engine() -> void:
 	const N := UazBody.Tire.NONE
 	const R := UazBody.Tire.RIM
@@ -571,7 +577,7 @@ func _dead_engine() -> void:
 	for it: Array in [["целая", [0, 0, 0, 0]], ["на дисках", [R, R, R, R]], ["нет задних", [0, 0, N, N]], ["без колёс", [N, N, N, N]]]:
 		set_tires(it[1])
 		await put(0, 85)
-		car.net_parts &= ~(1 << Bukhanka.Part.BELT)
+		car.net_parts &= ~(1 << Bukhanka.Part.BATTERY)
 		engine_by_parts()
 		drive(0.0)
 		await _ticks(60)  # ручник отпущен, машина успокоилась
@@ -583,7 +589,7 @@ func _dead_engine() -> void:
 				flip(SWITCHES[(i / 40) % 3])
 			await get_tree().physics_frame
 			shift = maxf(shift, car.frame().origin.distance_to(from))
-		check("Без ремня стоит (%s)" % it[0], shift < 0.05, "сдвиг %.3f м за 8 с, мотор %s" % [shift, "работает" if car.engine_on else "заглушен"])
+		check("Без аккумулятора стоит (%s)" % it[0], shift < 0.05, "сдвиг %.3f м за 8 с, мотор %s" % [shift, "работает" if car.engine_on else "заглушен"])
 	# Мотор заглох на ходу. На 9 км/ч уже включается и пониженная
 	for it: Array in [["целая", [0, 0, 0, 0], 20.0], ["целая", [0, 0, 0, 0], 9.0], ["на дисках", [R, R, R, R], 20.0], ["нет задних", [0, 0, N, N], 20.0]]:
 		set_tires(it[1])
@@ -650,8 +656,8 @@ func _bare_rims() -> void:
 func _hub_kick() -> void:
 	const N := UazBody.Tire.NONE
 	for it: Array in [["нет задних, 4×4", [0, 0, N, N], "4×4", true], ["нет ЗЛ, блокировка", [0, 0, N, 0], "блокировка", true],
-			["нет ЗП, блокировка", [0, 0, 0, N], "блокировка", true], ["нет задних, 4×4, ремень снят", [0, 0, N, N], "4×4", false],
-			["нет ЗЛ, блокировка, ремень снят", [0, 0, N, 0], "блокировка", false]]:
+			["нет ЗП, блокировка", [0, 0, 0, N], "блокировка", true], ["нет задних, 4×4, аккумулятор снят", [0, 0, N, N], "4×4", false],
+			["нет ЗЛ, блокировка, аккумулятор снят", [0, 0, N, 0], "блокировка", false]]:
 		set_tires(it[1])
 		await put(0, 85)
 		for i in 480:
@@ -659,7 +665,7 @@ func _hub_kick() -> void:
 			await get_tree().physics_frame
 		var hub := maxf(absf(car.omega[2]), absf(car.omega[3]))
 		if not it[3]:
-			car.net_parts &= ~(1 << Bukhanka.Part.BELT)
+			car.net_parts &= ~(1 << Bukhanka.Part.BATTERY)
 			engine_by_parts()
 		drive(0.0)
 		flip(it[2])

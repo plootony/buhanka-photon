@@ -1,7 +1,7 @@
 [gd_scene format=3]
 
 [ext_resource type="FusionReplicationConfig" path="res://items/item_sync.tres" id="sync"]
-[ext_resource type="Script" path="res://items/pickup_item.gd" id="1_item"]
+[ext_resource type="Script" path="res://items/canister.gd" id="1_item"]
 [ext_resource type="Script" path="res://interaction/interactable.gd" id="2_use"]
 
 [sub_resource type="BoxShape3D" id="Shape_can"]
@@ -20,9 +20,9 @@ size = Vector3(0.35, 0.45, 0.2)
 [node name="Canister" type="RigidBody3D"]
 collision_layer = 16
 collision_mask = 17
-mass = 20.0
+mass = 3.0
 script = ExtResource("1_item")
-display_name = "канистру"
+display_name = "пустую канистру"
 
 [node name="Shape" type="CollisionShape3D" parent="."]
 shape = SubResource("Shape_can")

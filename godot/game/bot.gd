@@ -4,7 +4,7 @@ extends Node
 ## с бочками и снова дорога. Чётные круги идут через глубокую грязь. Остальные едут пассажирами:
 ## 25 с сидят, 12 с стоят в салоне. Каждый кадр меряем, где пассажиры относительно машины.
 ## Машину, лежащую на боку дольше 2 с или застрявшую дольше 10 с, ставим на колёса.
-## V — сменить камеру: погоня, салон, из глаз.
+## N — сменить камеру: погоня, салон, глаза игрока (там работают и его V, B).
 
 const SIT_TIME := 25.0
 const STAND_TIME := 12.0
@@ -22,6 +22,7 @@ var frames := 0
 
 var _cam := Camera3D.new()
 var _label := Label.new()
+var _robot := RobotDriver.new()
 var _view := 0
 var _time := 0.0
 var _phase := 0.0
@@ -112,7 +113,7 @@ func _drive(delta: float) -> void:
 	if mud:
 		gas = minf(gas, 0.6)
 	var brake := slam or speed > want + 1.5
-	bus.override_input = Vector3(-0.6 if brake and speed > 0.5 else 0.0 if slam else gas, clampf(angle * 2.0, -1.0, 1.0), 0.0)
+	_robot.drive(bus, Vector3(-0.6 if brake and speed > 0.5 else 0.0 if slam else gas, clampf(angle * 2.0, -1.0, 1.0), 0.0), delta)
 
 
 var _point := 0
@@ -167,16 +168,15 @@ func _measure() -> void:
 			lines.append("%s: стоит в салоне %s" % [p.net_nickname, local.snapped(Vector3.ONE * 0.01)])
 	lines.append("Макс. сдвиг с сиденья %.1f мм, стоя за кадр %.1f мм" % [max_seat_error * 1000.0, max_stand_jump * 1000.0])
 	lines.append("Кадров вне салона: %d из %d (на ходу %d)" % [fell_out, frames, moving_frames])
-	lines.append("Макс.: %.0f км/ч, перегрузка %.1f g, крен %.0f°, переворотов %d     V — камера" % [max_speed, max_g, max_tilt, rollovers])
+	lines.append("Макс.: %.0f км/ч, перегрузка %.1f g, крен %.0f°, переворотов %d     N — камера" % [max_speed, max_g, max_tilt, rollovers])
 	_label.text = "\n".join(lines)
 
 
 func _process(delta: float) -> void:
 	if player == null or bus == null:
 		return
-	player.mannequin.visible = _view != 2
+	player.outside_camera = _view != 2
 	if _view == 2:
-		player.camera.current = true
 		return
 	_cam.current = true
 	var back := bus.global_basis.z.slide(Vector3.UP).normalized()
@@ -190,5 +190,5 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_V:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_N:
 		_view = (_view + 1) % 3

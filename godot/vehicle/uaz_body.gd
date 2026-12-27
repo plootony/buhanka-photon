@@ -82,6 +82,7 @@ const FRAME := Transform3D(Basis(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0,
 @export var low_range_ratio := 1.94
 @export var final_drive := 5.125
 @export var shift_time := 0.8 ## Сколько тяги нет при переключении, с
+@export var shift_stop_speed := 3.0 / 3.6 ## Быстрее, м/с, заднюю с хода вперёд и первую с хода назад не включить
 @export var clutch_torque := 320.0
 @export var open_diff_friction := 40.0 ## Внутреннее трение открытого дифференциала, Н·м
 
@@ -100,13 +101,16 @@ const FRAME := Transform3D(Basis(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0,
 @export var handbrake_torque := 3500.0
 
 # --- состояние, которое читают приборы и тесты ---
-var gear := 1 ## -1 задняя, 0 нейтраль, 1..4
-var automatic := true
+var gear := 0 ## -1 задняя, 0 нейтраль, 1..4
 var four_wheel_drive := false
 var low_range := false
 var diff_lock := false
 var engine_on := false
 var engine_rpm := 800.0
+var engine_strength := 1.0 ## Доля тяги: перегретый мотор слабеет
+var engine_power := 0.0 ## Мощность мотора сейчас, Вт
+var clutch_grip := 1.0 ## Какую долю момента держит диск сцепления: изношенный и горячий — меньше, 0 — диска нет
+var clutch_power := 0.0 ## Мощность трения диска сейчас, Вт
 var throttle := 0.0
 var brake := 0.0
 var handbrake := 0.0
@@ -135,7 +139,6 @@ var _deflection: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vec
 var _spin := PackedFloat32Array([0, 0, 0, 0])
 var _steer_angle := PackedFloat32Array([0, 0, 0, 0])
 var _shift_timer := 0.0
-var _shift_lock := 0.0
 var _clutch_out := false ## Сцепление выжато, пока падают обороты после включения 4×4 или блокировки
 var _last_links := -1 ## Что было включено тик назад: 1 — 4×4, 2 — блокировка
 var _parts := {}
@@ -150,6 +153,8 @@ var _ray := PhysicsRayQueryParameters3D.new()
 var _bed := PackedFloat32Array([NAN, NAN, NAN, NAN]) ## Высота, на которой грязь держит низ колеса
 
 const SUBSTEPS := 8
+const ROLL_RPM := 450.0 ## Колёса крутят заглушенный мотор хотя бы так — он схватывает, об/мин
+const ROLL_LOAD := 1.5 ## Во сколько раз труднее раскрутить его, чем один маховик: ещё сжатие и трение
 const RAY_ANGLES: Array[float] = [-60.0, -40.0, -20.0, 0.0, 20.0, 40.0, 60.0]
 const RAY_ROWS: Array[float] = [-0.07, 0.07]
 
@@ -261,7 +266,7 @@ func _part(n: String) -> Node3D:
 func _simulate(dt: float) -> void:
 	speed = -frame().basis.z.dot(linear_velocity)
 	_read_controls(dt)
-	_update_gearbox(dt)
+	_shift_timer = maxf(_shift_timer - dt, 0.0)
 	_watch_links()
 	var contacts := _solve_suspension(dt)
 	_solve_drive_and_tires(contacts, dt)
@@ -307,15 +312,6 @@ func _read_controls(dt: float) -> void:
 
 	var want_throttle := maxf(drive, 0.0)
 	var want_brake := maxf(-drive, 0.0)
-	if automatic:
-		# «Назад» при движении вперёд тормозит, после остановки включает заднюю.
-		if drive < -0.05 and speed < 0.6 and gear > 0:
-			_set_gear(-1)
-		elif drive > 0.05 and speed > -0.6 and gear < 1:
-			_set_gear(1)
-		if gear == -1:
-			want_throttle = maxf(-drive, 0.0)
-			want_brake = maxf(drive, 0.0)
 	throttle = move_toward(throttle, want_throttle, dt * (1.8 if want_throttle > throttle else 5.0))
 	brake = move_toward(brake, want_brake, dt * 3.5)
 	handbrake = move_toward(handbrake, hand, dt * 6.0)
@@ -350,7 +346,7 @@ func set_low_range(on: bool) -> bool:
 	if absf(speed) > 3.0:
 		return false
 	low_range = on
-	_shift_timer = 0.3
+	_shift_timer = maxf(_shift_timer, 0.3)
 	return true
 
 
@@ -402,28 +398,41 @@ func place(t: Transform3D) -> void:
 	reset_physics_interpolation()
 
 
+## Переключить на одну передачу вверх (1) или вниз (-1). Возвращает причину отказа или пустую строку.
+## С нейтрали вверх на ходу включается самая низкая передача, на которой мотор не перекрутить.
+## Сцепление выжимается само. Можно нажать ещё раз, не дожидаясь: время идёт от последнего нажатия.
+func shift(step: int) -> String:
+	var g := clampi(gear + step, -1, gears.size())
+	# С нейтрали на ходу вперёд — сразу передача по скорости
+	while gear == 0 and step > 0 and speed > 0.0 and g < gears.size() and _too_fast(g):
+		g += 1
+	var why := _gear_blocked(g) if g != gear else ""
+	if why == "":
+		_set_gear(g)
+	return why
+
+
+## Почему передачу g сейчас не включить. Пусто — можно.
+func _gear_blocked(g: int) -> String:
+	if g == -1 and speed > shift_stop_speed:
+		return "Заднюю включают почти на месте"
+	if g == 1 and speed < -shift_stop_speed:
+		return "Первую включают почти на месте"
+	if (g < gear or gear == 0) and _too_fast(g):
+		return "Слишком быстро для %s" % ("задней" if g < 0 else "%d-й" % g)
+	return ""
+
+
+## Скорость раскрутила бы мотор на передаче g выше допустимого.
+func _too_fast(g: int) -> bool:
+	return absf(speed) / wheel_radius * absf(total_ratio(g)) * RAD_TO_RPM > max_rpm * 1.1
+
+
 func _set_gear(g: int) -> void:
 	if g == gear:
 		return
 	gear = g
 	_shift_timer = shift_time
-	_shift_lock = 1.1
-
-
-func _update_gearbox(dt: float) -> void:
-	_shift_timer = maxf(_shift_timer - dt, 0.0)
-	_shift_lock = maxf(_shift_lock - dt, 0.0)
-	if not automatic or gear < 1 or _shift_lock > 0.0:
-		return
-	# Решаем по скорости машины, а не колёс: иначе при буксовании коробка уйдёт вверх.
-	var rpm := absf(speed) / wheel_radius * total_ratio(gear) * RAD_TO_RPM
-	var up_at := lerpf(2300.0, 3500.0, throttle)
-	if rpm > up_at and gear < gears.size():
-		_set_gear(gear + 1)
-	elif gear > 1:
-		var lower := absf(speed) / wheel_radius * total_ratio(gear - 1) * RAD_TO_RPM
-		if rpm < lerpf(1100.0, 1700.0, throttle) and lower < up_at * 0.9:
-			_set_gear(gear - 1)
 
 
 ## Без колеса мотор раскручивает пустую ступицу до отсечки. Включи в этот миг 4×4 или блокировку — и маховик
@@ -445,11 +454,40 @@ func total_ratio(g: int) -> float:
 	return r * final_drive * (low_range_ratio if low_range else 1.0)
 
 
+## На сколько мотор обгоняет вал коробки, об/мин. Минус — колёса крутят его быстрее. На нейтрали не считается.
+func clutch_slip() -> float:
+	return engine_rpm - (omega[RL] + omega[RR]) * 0.5 * total_ratio(gear) * RAD_TO_RPM if gear != 0 else 0.0
+
+
+## До скольких оборотов колёса раскрутят заглушенный мотор на включённой передаче. Минус — катимся против неё.
+## Берём меньшее из скорости машины и оборотов моста: юзом или с вывешенным колесом мотор не завести.
+func roll_rpm() -> float:
+	return minf(speed / wheel_radius * total_ratio(gear), (omega[RL] + omega[RR]) * 0.5 * total_ratio(gear)) * RAD_TO_RPM
+
+
+## Сколько скорости не хватает, чтобы завести мотор с хода, км/ч. На нейтрали не заведётся никогда.
+func roll_lack() -> float:
+	return INF if gear == 0 else maxf(ROLL_RPM - roll_rpm(), 0.0) / RAD_TO_RPM / absf(total_ratio(gear)) * wheel_radius * 3.6
+
+
+## Мотор заведён с хода: маховик забирает у машины часть скорости, на низкой передаче — больше. Зовёт владелец.
+func _roll_start() -> void:
+	var ratio := absf(total_ratio(gear)) / wheel_radius
+	var keep := mass / (mass + engine_inertia * ratio * ratio * ROLL_LOAD)
+	var f := frame()
+	var ground := f * ((_hub[RL] + _hub[RR]) * 0.5 + Vector3.DOWN * wheel_radius)
+	apply_impulse(f.basis.z * speed * (1.0 - keep) * mass, ground - global_position)
+	engine_on = true
+	engine_rpm = maxf(roll_rpm() * keep, ROLL_RPM)
+	for i in 4:
+		omega[i] *= keep
+
+
 func engine_torque(rpm: float) -> float:
 	# Полка 2000–2500 об/мин, к 4000 спад до 132 Н·м (это и есть 75 л.с.), затем отсечка.
 	var x := (rpm - 2250.0) / 1750.0
 	var t := max_torque * (1.0 - 0.21 * x * x)
-	return maxf(t, 0.0) * clampf((max_rpm + 150.0 - rpm) / 150.0, 0.0, 1.0)
+	return maxf(t, 0.0) * clampf((max_rpm + 150.0 - rpm) / 150.0, 0.0, 1.0) * engine_strength
 
 
 # --- подвеска -------------------------------------------------------------
@@ -849,7 +887,8 @@ func _solve_axles(dt: float) -> void:
 
 func _solve_drive_and_tires(contacts: Array, dt: float) -> void:
 	var h := dt / SUBSTEPS
-	var linked := _shift_timer <= 0.0 and not _clutch_out
+	# На нейтрали привода нет, но мотор слушается педали
+	var linked := gear == 0 or (_shift_timer <= 0.0 and not _clutch_out)
 	var ratio := total_ratio(gear) if linked else 0.0
 	var we := engine_rpm / RAD_TO_RPM
 	var sum: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
@@ -869,6 +908,8 @@ func _solve_drive_and_tires(contacts: Array, dt: float) -> void:
 	# Какая доля импульса уходит на задний мост: на 4×4 мосты связаны жёстко, лёгкому достаётся меньше
 	var to_rear := mean_f / (mean_f + mean_r) if four_wheel_drive else 1.0
 
+	engine_power = 0.0
+	clutch_power = 0.0
 	for _s in SUBSTEPS:
 		# Шины
 		for i in 4:
@@ -887,7 +928,9 @@ func _solve_drive_and_tires(contacts: Array, dt: float) -> void:
 		# На низких оборотах мотор тянет почти в полную силу уже на половине газа,
 		# зато выше оборотов, заданных педалью, не раскручивается: можно ехать внатяг
 		var fill := (1.0 - (1.0 - gas) ** 2.5) * clampf((rpm_cap - rpm) / 900.0, 0.0, 1.0)
-		var te := engine_torque(rpm) * drive_efficiency * fill - (12.0 + rpm * 0.009) * (1.0 - gas)
+		var pull := engine_torque(rpm) * fill
+		engine_power += pull * we / SUBSTEPS
+		var te := pull * drive_efficiency - (12.0 + rpm * 0.009) * (1.0 - gas)
 		if not engine_on:
 			te = -25.0
 		elif rpm < idle:
@@ -899,9 +942,11 @@ func _solve_drive_and_tires(contacts: Array, dt: float) -> void:
 			var shaft := (omega[RL] + omega[RR]) * 0.5
 			if four_wheel_drive:
 				shaft = shaft * to_rear + (omega[FL] + omega[FR]) * 0.5 * (1.0 - to_rear)
-			var grab := clampf((we * RAD_TO_RPM - clutch_from) / 750.0, 0.0, 1.0) * clutch_torque * h
+			var grab := clampf((we * RAD_TO_RPM - clutch_from) / 750.0, 0.0, 1.0) * clutch_torque * clutch_grip * h
 			var inv := 1.0 / engine_inertia + ratio * ratio * mean_r * to_rear
-			var j := clampf((we - shaft * ratio) / inv, -grab, grab)
+			var gap := we - shaft * ratio
+			var j := clampf(gap / inv, -grab, grab)
+			clutch_power += j * (gap - j * inv * 0.5) / dt  # пробуксовка за подшаг в среднем: от gap до gap - j * inv
 			we -= j / engine_inertia
 			_push_axle(RL, give_r, j * ratio * to_rear)
 			if four_wheel_drive:

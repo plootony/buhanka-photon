@@ -1,0 +1,10 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "BodyPanel"
+cull_mode = 2
+vertex_color_use_as_albedo = true
+albedo_color = Color(0.3133042, 0.33715135, 0.36074692, 1)
+roughness = 0.55
+emission_enabled = true
+emission = Color(0.086104214, 0.0952405, 0.10428042, 1)

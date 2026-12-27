@@ -1,0 +1,15 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://vehicle/model/bukhanka_tail_in.png" id="1_giusf"]
+
+[resource]
+resource_name = "TailInside"
+cull_mode = 2
+albedo_texture = ExtResource("1_giusf")
+roughness = 0.6
+emission_enabled = true
+emission = Color(0.3133042, 0.3133042, 0.3133042, 1)
+emission_operator = 1
+emission_texture = ExtResource("1_giusf")
+texture_filter = 5
+metadata/_gltf_primary_texture_coord = 0
