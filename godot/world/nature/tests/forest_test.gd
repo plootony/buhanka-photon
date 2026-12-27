@@ -1,0 +1,326 @@
+extends Node3D
+## Проверки леса: настоящая forest_main.tscn в локальном режиме, без окна.
+##   godot --headless --fixed-fps 120 --path godot res://world/nature/tests/forest_test.tscn
+##   ... -- layout | drive | hit        (одна группа: их можно гонять одновременно)
+
+const GROUPS := {
+	"layout": ["_height", "_relief", "_same_forest", "_graphics", "_road_free"],
+	"drive": ["_drive_through"],
+	"hit": ["_car_hits_trunk", "_player_hits_trunk"],
+}
+
+var main: Node3D
+var ground: ForestGround
+var bus: Bukhanka
+var me: NetPlayer
+var failed := 0
+
+
+func _ready() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	main = load("res://world/nature/forest_main.tscn").instantiate()
+	add_child(main)
+	Net.start_local("")
+	await _ticks(60)
+	ground = main.get_node(^"ProvingGround") as ForestGround
+	bus = get_tree().get_first_node_in_group(&"vehicles") as Bukhanka
+	me = Net.local_player as NetPlayer
+	check("Игра запустилась в лесу", ground != null and bus != null and me != null)
+	var wanted := OS.get_cmdline_user_args()
+	for g: String in GROUPS:
+		if wanted.is_empty() or g in wanted:
+			for f: String in GROUPS[g]:
+				await call(f)
+	print("ИТОГ: ", "все проверки пройдены" if failed == 0 else "не пройдено: %d" % failed)
+	get_tree().quit(failed)
+
+
+func check(title: String, ok: bool, info := "") -> void:
+	if not ok:
+		failed += 1
+	print("[%s] %s  %s" % ["ok" if ok else "НЕТ", title, info])
+
+
+func _ticks(n: int) -> void:
+	for i in n:
+		await get_tree().physics_frame
+
+
+## Луч сверху вниз. Стволы лежат на том же слое, поэтому всё, что не земля, пропускаем.
+func _ray_y(x: float, z: float) -> float:
+	var q := PhysicsRayQueryParameters3D.create(Vector3(x, 40, z), Vector3(x, -10, z), Net.LAYER_WORLD)
+	var skip: Array[RID] = []
+	for k in 8:
+		q.exclude = skip
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		if hit.is_empty():
+			return NAN
+		if hit.collider == ground:
+			return hit.position.y
+		skip.append(hit.rid)
+	return NAN
+
+
+# ---------------------------------------------------------------- Земля и лес
+
+func _height() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1
+	var worst := 0.0
+	var missed := 0
+	for i in 500:
+		# Половина точек — на дороге и у обочины
+		var z := rng.randf_range(-97.0, 97.0)
+		var x := rng.randf_range(-97.0, 97.0) if i % 2 == 0 else ground.road.x_at(z) + rng.randf_range(-5.0, 5.0)
+		var y := _ray_y(x, z)
+		if is_nan(y):
+			missed += 1
+		else:
+			worst = maxf(worst, absf(y - ground.height(x, z)))
+	check("height() совпадает со столкновением в 500 точках", missed == 0 and worst < 0.02, "худшее %.4f м, мимо %d" % [worst, missed])
+	# Меш: вершины подробных кусков лежат на той же высоте
+	worst = 0.0
+	for node: MeshInstance3D in ground.get_node(^"View").find_children("*", "MeshInstance3D", false, false):
+		if node.visibility_range_end > 0.0:
+			var v: PackedVector3Array = node.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+			var m := int(sqrt(v.size()))
+			for k in range(m + 1, v.size() - m, 37):
+				if k % m != 0 and k % m != m - 1:
+					worst = maxf(worst, absf(v[k].y - ground.height(v[k].x, v[k].z)))
+	check("Меш совпадает с height()", worst < 0.02, "худшее %.4f м" % worst)
+	var mud: MudField = main.get_node(^"Mud")
+	var leak := 0
+	for j in mud.nz:
+		for i in mud.nx:
+			if (i == 0 or j == 0 or i == mud.nx - 1 or j == mud.nz - 1) and mud.rest_y[j * mud.nx + i] - mud.floor_y[j * mud.nx + i] > 0.001:
+				leak += 1
+	check("Грязь не вытекает за край поля", leak == 0 and mud.size == ForestGround.MUD_SIZE and Vector2(mud.position.x, mud.position.z) == ForestGround.MUD_AT, "ячеек с грязью на краю: %d" % leak)
+
+
+func _relief() -> void:
+	var road := ground.road
+	var length := road.way_at(-90.0) - road.way_at(90.0)
+	check("Дорога не короче 200 м", length >= 200.0, "%.0f м" % length)
+	# Подъём меряем на отрезках по 10 м
+	var climb := 0.0
+	for z: int in range(60, -80, -1):
+		var a := road.z_after(z, 10.0)
+		climb = maxf(climb, rad_to_deg(atan((ground.height(road.x_at(a), a) - ground.height(road.x_at(z), z)) / 10.0)))
+	check("Есть подъём 8–12°", climb >= 8.0 and climb <= 12.0, "%.1f°" % climb)
+	var at := ForestGround.MUD_AT
+	var deep := [ground.mud_depth(at.x - 1.8, at.y), ground.mud_depth(at.x + 1.8, at.y)]
+	check("Низина под грязь 0,35–0,7 м", deep.min() >= 0.35 and deep.max() <= 0.7, str(deep))
+	check("Поверхности", ground.get_surface(Vector3(road.x_at(5.0), 0, 5.0)) == ProvingGround.DIRT and ground.get_surface(Vector3(at.x, 0, at.y)) == ProvingGround.MUD
+		and ground.get_surface(Vector3(-80, 0, 0)) == ProvingGround.GRASS)
+
+
+func _same_forest() -> void:
+	var here := ground.layout.fingerprint()
+	var again := ForestLayout.new(ground, ground.forest_seed)
+	check("Тот же seed — тот же лес", again.fingerprint() == here)
+	check("Другой seed — другой лес", ForestLayout.new(ground, ground.forest_seed + 1).fingerprint() != here)
+	# Участки в обратном порядке и по одному
+	var back := ForestLayout.new(ground, ground.forest_seed, false)
+	var order := ground.layout.tiles.keys()
+	order.reverse()
+	for tile: Vector2i in order:
+		back.build_tile(tile)
+	check("Порядок участков не важен", back.fingerprint() == here)
+	var one := ForestLayout.new(ground, ground.forest_seed, false)
+	var alone := one.build_tile(Vector2i(1, -2))
+	var same: Array = ground.layout.tiles[Vector2i(1, -2)]
+	var equal := alone.size() == same.size()
+	for i in mini(alone.size(), same.size()):
+		equal = equal and alone[i].at == same[i].at and alone[i].kind == same[i].kind
+	check("Один участок строится без соседей", equal and alone.size() > 0, "растений %d" % alone.size())
+	var k := ForestPlants.Kind
+	var trees := ground.layout.count([k.BIRCH, k.PINE, k.SPRUCE])
+	check("Деревьев 1000–1500", trees >= 1000 and trees <= 1500, "берёз %d, сосен %d, елей %d, молодняка %d, кустов %d, пней %d, брёвен %d, камней %d" % [
+		ground.layout.count([k.BIRCH]), ground.layout.count([k.PINE]), ground.layout.count([k.SPRUCE]), ground.layout.count([k.YOUNG]),
+		ground.layout.count([k.BUSH]), ground.layout.count([k.STUMP]), ground.layout.count([k.LOG]), ground.layout.count([k.ROCK])])
+
+
+func _solids(g: ForestGround) -> Array:
+	var out := []
+	for body: Node in g.get_children():
+		if body is StaticBody3D and body.name.begins_with("Trunks"):
+			for id: int in (body as StaticBody3D).get_shape_owners():
+				out.append([(body as StaticBody3D).shape_owner_get_transform(id), (body as StaticBody3D).shape_owner_get_shape(id, 0).get("radius")])
+	return out
+
+
+## Строим лес ещё раз с другой графикой и сравниваем сами тела столкновений, а не только расстановку.
+func _graphics() -> void:
+	var was: bool = Gfx.ultra
+	var mine := _solids(ground)
+	Gfx.ultra = not was
+	var other := ForestGround.new()
+	other.position.y = -500.0
+	add_child(other)
+	var theirs := _solids(other)
+	Gfx.ultra = was
+	check("Столкновения одинаковы в potato и ultra", mine.size() > 1000 and mine == theirs, "форм %d и %d" % [mine.size(), theirs.size()])
+	other.queue_free()
+	await _ticks(2)
+
+
+## Над дорогой: на полосе 2×1,9 м не выше 2,5 м не должно быть ни вершин моделей, ни столкновений.
+func _road_free() -> void:
+	var road := ground.road
+	var trunks := 0
+	var branches := 0
+	var worst := ""
+	for items: Array in ground.layout.tiles.values():
+		for item: ForestLayout.Item in items:
+			var at := item.at.origin
+			if absf(at.z) > 96.0 or absf(road.nearest(at.x, at.z).x) > 9.0:
+				continue
+			if item.radius > 0.0 and absf(road.nearest(at.x, at.z).x) - item.radius < ForestRoad.HALF_WIDTH:
+				trunks += 1
+			var faces := ForestPlants.mesh(item.kind, item.variant).get_faces()
+			for i in range(0, faces.size(), 3):
+				# Кроме вершин берём середину треугольника: у болванок они длинные
+				for p: Vector3 in [faces[i], (faces[i] + faces[i + 1] + faces[i + 2]) / 3.0]:
+					var v := item.at * p
+					if absf(road.nearest(v.x, v.z).x) < 1.9 and v.y - ground.height(v.x, v.z) < 2.5 and v.y > ground.height(v.x, v.z):
+						branches += 1
+						worst = "%s z=%.0f" % [ForestPlants.title(item.kind, item.variant), at.z]
+	check("На дороге нет стволов", trunks == 0, str(trunks))
+	check("Над дорогой свободно 2,5 м", branches == 0, "точек %d %s" % [branches, worst])
+	# То же физикой: кузов-ящик проходит по всей оси
+	var box := BoxShape3D.new()
+	box.size = Vector3(3.6, 1.8, 1.0)
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = box
+	q.collision_mask = Net.LAYER_WORLD
+	q.exclude = [ground.get_rid(), bus.get_rid()]
+	var hits := 0
+	for z: int in range(-94, 80):
+		var h := road.heading(z)
+		var x := road.x_at(z)
+		q.transform = Transform3D(Basis(Vector3.UP, atan2(-h.x, -h.y)), Vector3(x, ground.height(x, z) + 1.5, z))
+		hits += get_world_3d().direct_space_state.intersect_shape(q, 1).size()
+	check("Ящик 3,6×2,4 м проходит по всей дороге", hits == 0, "касаний %d" % hits)
+
+
+# ---------------------------------------------------------------- Езда
+
+func _drive_through() -> void:
+	var robot := RobotDriver.new()
+	await _sit_and_start()
+	bus.four_wheel_drive = true
+	var road := ground.road
+	var seconds := 0.0
+	var off := 0.0
+	var tilt := 0.0
+	var mud_time := 0.0
+	while seconds < 110.0 and bus.global_position.z > -86.0:
+		var f := bus.frame()
+		var in_mud := absf(f.origin.z - ForestGround.MUD_AT.y) < ForestGround.MUD_SIZE.y * 0.5 + 3.0
+		bus.low_range = in_mud
+		bus.diff_lock = in_mud
+		# Целимся в точку оси впереди
+		var z := road.z_after(road.nearest(f.origin.x, f.origin.z).y, 4.0 + absf(bus.speed) * 0.4)
+		var aim := f.affine_inverse() * Vector3(road.x_at(z), f.origin.y, z)
+		var want := 4.5 if in_mud else 6.5
+		robot.drive(bus, Vector3(0.8 if bus.speed < want else -0.3 if bus.speed > want + 1.0 else 0.0, clampf(atan2(aim.x, -aim.z) * 2.2, -1.0, 1.0), 0.0), 1.0 / 120.0)
+		await _ticks(1)
+		seconds += 1.0 / 120.0
+		mud_time += 1.0 / 120.0 if in_mud else 0.0
+		off = maxf(off, absf(road.nearest(f.origin.x, f.origin.z).x))
+		tilt = maxf(tilt, rad_to_deg(bus.global_basis.y.angle_to(Vector3.UP)))
+	check("Робот проехал дорогу до конца", bus.global_position.z <= -86.0, "за %.0f с, в низине %.0f с, z=%.1f" % [seconds, mud_time, bus.global_position.z])
+	check("С дороги не съехал, не опрокинулся", off < 1.8 and tilt < 25.0, "вбок до %.1f м, крен до %.0f°" % [off, tilt])
+	bus.override_input = null
+
+
+func _sit_and_start() -> void:
+	me.request_seat(bus, 0)
+	for i in 120:
+		if me.net_seat == 0:
+			break
+		await _ticks(1)
+	bus.request_engine(true)
+	bus.override_input = Vector3.ZERO
+	await _ticks(100)
+
+
+# ---------------------------------------------------------------- Удары
+
+## Ствол, к которому есть свободный подъезд: [растение, направление к нему]. Ищем вдали от других тел и без уклона.
+func _lone_trunk(run: float, width: float) -> Array:
+	var box := BoxShape3D.new()
+	box.size = Vector3(width, 1.6, run)
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = box
+	q.collision_mask = Net.LAYER_WORLD
+	q.exclude = [ground.get_rid()]
+	for items: Array in ground.layout.tiles.values():
+		for item: ForestLayout.Item in items:
+			if not ForestPlants.is_tree(item.kind) or item.radius < 0.1 or maxf(absf(item.at.origin.x), absf(item.at.origin.z)) > 70.0:
+				continue
+			for k in 12:
+				var way := Vector3.FORWARD.rotated(Vector3.UP, k * TAU / 12.0)
+				var at := item.at.origin
+				var a := at - way * (run + 0.6)
+				if absf(ground.height(a.x, a.z) - at.y) > 0.4 or ground.mud_depth(a.x, a.z) > 0.0:
+					continue
+				var mid := at - way * (run * 0.5 + 0.6)
+				q.transform = Transform3D(Basis.looking_at(way), Vector3(mid.x, ground.height(mid.x, mid.z) + 1.4, mid.z))
+				if get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty():
+					return [item, way]
+	return []
+
+
+func _car_hits_trunk() -> void:
+	var found := _lone_trunk(8.0, 2.4)
+	check("Нашёлся ствол для удара", not found.is_empty())
+	if found.is_empty():
+		return
+	var item: ForestLayout.Item = found[0]
+	var way: Vector3 = found[1]
+	var at := item.at.origin
+	await _sit_and_start()
+	var start := at - way * 6.5
+	bus.place(Transform3D(Basis.looking_at(way), Vector3(start.x, ground.height(start.x, start.z) + 0.2, start.z)))
+	await _ticks(60)
+	bus.linear_velocity = way * 8.0
+	var nearest := 99.0
+	var fastest := 0.0
+	for i in 360:
+		await _ticks(1)
+		fastest = maxf(fastest, bus.linear_velocity.length())
+		nearest = minf(nearest, (at - bus.global_position).dot(way))
+	check("Машина бьётся о ствол и не проходит насквозь", nearest > 1.4 and fastest > 5.0, "радиус %.2f м, удар %.0f км/ч, середина машины не ближе %.1f м" % [item.radius, fastest * 3.6, nearest])
+	bus.override_input = null
+	me.stand_up()
+	await _ticks(10)
+
+
+func _player_hits_trunk() -> void:
+	var found := _lone_trunk(4.0, 1.0)
+	check("Нашёлся ствол для игрока", not found.is_empty())
+	if found.is_empty():
+		return
+	var at: Vector3 = found[0].at.origin
+	var way: Vector3 = found[1]
+	var from := at - way * 3.0
+	me.global_position = Vector3(from.x, ground.height(from.x, from.z) + 0.05, from.z)
+	me.velocity = Vector3.ZERO
+	await _ticks(20)
+	var nearest := 99.0
+	var moved := 0.0
+	for i in 240:
+		me.net_yaw = atan2(-way.x, -way.z)
+		Input.action_press(&"move_forward")
+		await _ticks(1)
+		# Скользнуть вдоль ствола можно, пройти сквозь — нет: считаем расстояние до оси ствола
+		var off := me.global_position - at
+		off.y = 0.0
+		nearest = minf(nearest, off.length())
+		moved = maxf(moved, (me.global_position - from).length())
+	Input.action_release(&"move_forward")
+	check("Игрок упирается в ствол", nearest > found[0].radius + 0.2 and nearest < 1.0 and moved > 1.5, "до оси не ближе %.2f м при радиусе %.2f, прошёл %.1f м" % [nearest, found[0].radius, moved])
