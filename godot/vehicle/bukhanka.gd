@@ -13,10 +13,10 @@ extends UazBody
 ## («отсек», InteriorShapes) далеко под картой. Пассажиры ходят там,
 ## а рисуются в машине как global_transform * локальная позиция.
 
-const SEAT_COUNT := 8
+const SEAT_COUNT := 4 ## Водитель, пассажир и двое на лавке за кабиной
 const DOOR_COUNT := 5
 const WHEEL_COUNT := 4
-const FLOOR_Y := 0.79 ## Пол салона, м
+const FLOOR_Y := 0.656 ## Пол салона, м (tools/uaz452.py: FLOOR_Y)
 const INTERIOR_BASE := Vector3(0, -5000, 0)
 
 const PartScene := preload("res://parts/car_part.tscn")
@@ -34,7 +34,7 @@ const ALL_PARTS := (1 << 20) - 1
 const UNIT_PARTS: Array[int] = [Part.ENGINE, Part.RADIATOR, Part.BATTERY, Part.BELT, Part.FUEL_TANK, Part.CLUTCH]
 ## По порядку UNIT_PARTS: что снять, чего нет, вес в кг, где лежит в салоне после снятия.
 const UNITS := [
-	["двигатель", "двигателя", 166.0, Vector2(0.0, -0.2)],
+	["двигатель", "двигателя", 166.0, Vector2(0.0, -1.72)],
 	["радиатор", "радиатора", 10.0, Vector2(-0.2, -0.95)],
 	["аккумулятор", "аккумулятора", 22.0, Vector2(0.25, -0.85)],
 	["ремень", "ремня", 1.0, Vector2(0.2, -0.68)],
@@ -85,8 +85,8 @@ const BATTERY_DOORS: Array[int] = [0, 1, 2]
 
 static var _interior_count := 0
 
-## Где в салоне можно класть предметы (локально). Нижняя грань — высота, на которую кладём.
-@export var cargo_bounds := AABB(Vector3(-0.4, 1.0, -1.9), Vector3(0.8, 0.8, 2.0))
+## Свободный проход в салоне (локально): от пола, между кожухами задних колёс, от задних дверей до лавки. Предмет кладём в него целиком.
+@export var cargo_bounds := AABB(Vector3(-0.565, FLOOR_Y, -2.15), Vector3(1.13, 1.25, 2.2))
 ## Во сколько раз руль поворачивается сильнее колёс (визуально).
 @export var steering_wheel_ratio := 7.0
 
@@ -105,7 +105,8 @@ const CARGO_POS := Vector3(0, 0.83, -0.85)
 @onready var belt: MeshInstance3D = $Units/Belt
 @onready var hood: Node3D = $Hood
 @onready var hood_use: Area3D = $Hood/HoodUse
-@onready var filler_use: Area3D = $FillerUse
+## Горловины слева и справа ведут в один бак.
+@onready var filler_uses: Node3D = $FillerUses
 @onready var door_uses: Node3D = $DoorUses
 @onready var stands: Node3D = $Stands
 @onready var wheels: Array[MeshInstance3D] = [$Chassis/Wheel_FL, $Chassis/Wheel_FR, $Chassis/Wheel_RL, $Chassis/Wheel_RR]
@@ -132,9 +133,9 @@ var net_vid := 0
 var net_steer := 0.0 ## поворот колёс, доля от предела, влево — плюс
 var net_throttle := 0.0
 var net_brake := 0.0
-## Кто где сидит: номер игрока или 0. max_capacity = 8.
+## Кто где сидит: номер игрока или 0. max_capacity = 4.
 var _load: Array[Vector4] = []
-var net_seats: Array[int] = [0, 0, 0, 0, 0, 0, 0, 0]
+var net_seats: Array[int] = [0, 0, 0, 0]
 var net_doors := 0
 var net_parts := ALL_PARTS
 ## Покрышки, по байту на колесо: биты 0–1 — Tire (без NONE), 2–7 — износ спущенной.
@@ -714,7 +715,9 @@ func _level_text(part: int) -> String:
 
 
 ## Почему сейчас нельзя залить ("" — можно). Спрашивает и подсказка, и владелец машины.
-func _pour_blocked(part: int) -> String:
+func _pour_blocked(player: Node, part: int) -> String:
+	if part == Part.FUEL_TANK and player != null and player.is_in_vehicle(self):
+		return "Бензин заливают снаружи"
 	if part == Part.ENGINE:
 		return _oil_blocked()
 	if work_blocked(part) != "":
@@ -767,12 +770,12 @@ func rpc_pour(part: int, amount: float, id: int, player_id: int) -> void:
 func _accept_pour(part: int, amount: float, id: int, player_id: int) -> void:
 	var who := Net.player_by_id(player_id)
 	var can := _held_canister(player_id, FLUIDS[part])
-	var why := _pour_blocked(part)
+	var why := _pour_blocked(who, part)
 	if not has_part(part):
 		why = "Здесь нет %s" % UNITS[unit_index(part)][1]
 	elif who == null or can == null:
 		why = "В руках нет нужной канистры"
-	elif _where(who).distance_to(to_local(part_transform(part).origin)) > REACH:
+	elif not _can_pour_from(_where(who), part):
 		why = "Слишком далеко"
 	var taken := 0.0
 	if why == "":
@@ -793,6 +796,14 @@ func _accept_pour(part: int, amount: float, id: int, player_id: int) -> void:
 		_pours.append([can, player_id, amount - taken])
 	_poured[player_id] = [id, taken, why]
 	net_pour = id | (player_id & 255) << 8 | roundi(taken * 100.0) << 16
+
+
+## Достают ли от at (в осях машины) до детали. Бак слева, поэтому до него считается и любая из горловин.
+func _can_pour_from(at: Vector3, part: int) -> bool:
+	var spots := [to_local(part_transform(part).origin)]
+	if part == Part.FUEL_TANK:
+		spots.append_array(filler_uses.get_children().map(func(it: Area3D) -> Vector3: return it.position))
+	return spots.any(func(spot: Vector3) -> bool: return at.distance_to(spot) <= REACH)
 
 
 ## Заливший вышел из игры раньше, чем убавил канистру: убавляем за него, иначе топливо удвоится.
@@ -1167,7 +1178,8 @@ func _update_unit_uses() -> void:
 	for i in SEAT_COUNT:
 		var mine := me != null and net_seats[i] == Net.local_id()
 		(seat_marker(i).get_node(^"Use") as Area3D).collision_layer = 0 if mine else Net.LAYER_INTERACT
-	filler_use.collision_layer = 0 if me != null and me.net_vehicle_id == net_vid else Net.LAYER_INTERACT
+	for it: Area3D in filler_uses.get_children():
+		it.collision_layer = 0 if me != null and me.net_vehicle_id == net_vid else Net.LAYER_INTERACT
 	for i in UNITS.size():
 		var part := UNIT_PARTS[i]
 		var reach := is_bay_open() or part not in UNDER_HOOD
@@ -1385,7 +1397,7 @@ func _pour_action(player: Node, it: Interactable, part: int) -> Dictionary:
 	if can == null or can.net_fluid != FLUIDS.get(part, -1):
 		return {}
 	var text := "залить бензин" if part == Part.FUEL_TANK else "долить масло" if part == Part.ENGINE else "долить воду (мотор раскалён, лучше остудить)" if _is_scalding() else "долить воду"
-	return ActionHold.make(&"pour", ActionHold.USE, text, ActionHold.TIME.pour, _pour_blocked(part), it)
+	return ActionHold.make(&"pour", ActionHold.USE, text, ActionHold.TIME.pour, _pour_blocked(player, part), it)
 
 
 func _attach_action(player: Node, it: Interactable, part: int) -> Dictionary:

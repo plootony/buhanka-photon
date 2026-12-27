@@ -270,7 +270,7 @@ func _topping_up() -> void:
 	bus.net_doors = 0
 	refuse.call("Кожух закрыт", "Сначала откройте кожух")
 	bus.net_parts &= ~(1 << P.COVER)
-	check("Кожух снят: можно", bus._pour_blocked(P.ENGINE) == "")
+	check("Кожух снят: можно", bus._pour_blocked(null, P.ENGINE) == "")
 	bus.net_parts = Bukhanka.ALL_PARTS
 	bus.net_doors = 1 << Bukhanka.HOOD
 	bus.linear_velocity = Vector3(0, 0, 3)
@@ -396,7 +396,7 @@ func _copy() -> void:
 	bus.motor = S.new()
 	bus.motor.oil = 0.2
 	bus.engine_on = true
-	bus.net_seats = [me.player_id(), 0, 0, 0, 0, 0, 0, 0] as Array[int]
+	bus.net_seats = [me.player_id(), 0, 0, 0] as Array[int]
 	bus._publish()
 	bus.motor = S.new()
 	bus._dry = false
@@ -405,5 +405,5 @@ func _copy() -> void:
 	check("Новый владелец продолжает с того же масла", _near(bus.oil_share(), 0.2, 0.005), "%.3f" % bus.oil_share())
 	bus._heat_tick(DT)
 	check("И второй раз не говорит", _hud().toast_label.text == "" and bus.oil_pressure_low(), _hud().toast_label.text)
-	bus.net_seats = [0, 0, 0, 0, 0, 0, 0, 0] as Array[int]
+	bus.net_seats = [0, 0, 0, 0] as Array[int]
 	bus.engine_on = false

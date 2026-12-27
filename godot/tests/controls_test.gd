@@ -190,7 +190,7 @@ func _reset() -> void:
 	_bus.net_parts = Bukhanka.ALL_PARTS
 	_bus.net_doors = 0
 	_bus.net_tires = 0
-	_bus.net_seats = [0, 0, 0, 0, 0, 0, 0, 0] as Array[int]
+	_bus.net_seats = [0, 0, 0, 0] as Array[int]
 	_bus.engine_on = false
 	_bus.linear_velocity = Vector3.ZERO
 	_bus.speed = 0.0
@@ -222,6 +222,11 @@ func _at_door(door: int) -> Someone:
 
 func _objects() -> void:
 	_reset()
+	var config: Resource = load("res://vehicle/bukhanka_sync.tres")
+	var room := range(config.property_count).filter(func(i: int) -> bool: return config.get("properties/%d/path" % i) == ^".:net_seats") \
+			.map(func(i: int) -> int: return config.get("properties/%d/max_array_capacity" % i))
+	check("Мест поровну в сцене, в машине и в сети", _bus.seats.get_child_count() == Bukhanka.SEAT_COUNT and _bus.net_seats.size() == Bukhanka.SEAT_COUNT
+			and room == [Bukhanka.SEAT_COUNT], str(room))
 	_expect("Закрытая дверь", _who(), _use_of(P.DOOR_0), ["use+ открыть дверь"])
 	_expect("Закрытая боковая", _who(), _use_of(P.DOOR_2), ["use+ открыть дверь"])
 	_expect("Она же из салона", _who(-1, true), _use_of(P.DOOR_2), ["use+ открыть дверь"])
@@ -272,8 +277,8 @@ func _objects() -> void:
 	_bus.net_doors = 1
 	_expect("Открыта своя: сесть за руль", _who(), _seat_use(0), ["use сесть за руль"])
 	_bus.net_doors = 31
-	_expect("Все двери открыты: место салона снаружи не предлагается", _who(), _seat_use(4), [])
-	_bus.net_seats = [7, 0, 0, 7, 0, 0, 0, 0] as Array[int]
+	_expect("Все двери открыты: место салона снаружи не предлагается", _who(), _seat_use(2), [])
+	_bus.net_seats = [7, 0, 0, 7] as Array[int]
 	_bus.net_doors = 1
 	_expect("Занятое сиденье", _who(-1, true), _seat_use(3), [" Занято"])
 	_expect("Дверь занятого водителя", _who(), _use_of(P.DOOR_0), ["use ! Место занято", "use+ закрыть дверь", "extra+ снять дверь"])
@@ -286,9 +291,9 @@ func _seated() -> void:
 	_expect("Водитель: кожух", _who(0), _use_of(P.COVER), ["use+ открыть кожух мотора", "extra+ снять кожух"])
 	_expect("Водитель: агрегат", _who(0), _use_of(P.BATTERY), ["use+ снять аккумулятор", " Заряд 100 %"])
 	_expect("Водитель: колесо", _who(0), _use_of(P.WHEEL_FL), [])
-	_expect("Из салона сидя до кожуха не достать", _who(4), _use_of(P.COVER), [])
+	_expect("Из салона сидя до кожуха не достать", _who(2), _use_of(P.COVER), [])
 	_expect("Сидя на лавке до аккумулятора не достать", _who(2), _use_of(P.BATTERY), [])
-	_expect("Пересесть", _who(4), _seat_use(5), ["use+ пересесть"])
+	_expect("Пересесть", _who(2), _seat_use(3), ["use+ пересесть"])
 	_expect("Пересесть за руль", _who(1), _seat_use(0), ["use+ пересесть за руль"])
 	_bus.linear_velocity = Vector3(0, 0, 3)
 	_expect("Водитель на ходу: кожух недоступен", _who(0), _use_of(P.COVER), [])
@@ -307,20 +312,26 @@ func _with_can(fluid: Canister.Fluid, seat := -1, inside := false) -> Someone:
 	return p
 
 
-## Бак, горловина и радиатор: уровень, заливка из канистры, ремонт.
+## Обе горловины ведут в один бак и предлагают одно и то же. who создаёт игрока: _expect его удаляет.
+func _expect_filler(title: String, who: Callable, want: Array) -> void:
+	for it: Interactable in _bus.filler_uses.get_children():
+		_expect("%s, %s" % [title, "справа" if it.index else "слева"], who.call(), it, want.duplicate())
+
+
+## Бак, горловины и радиатор: уровень, заливка из канистры, ремонт.
 func _fluids() -> void:
 	const FUEL := Canister.Fluid.FUEL
 	const WATER := Canister.Fluid.WATER
-	var filler := _bus.filler_use as Interactable
 	var busy := " (руки заняты, ляжет рядом)"
 	_reset()
-	_expect("Горловина без канистры", _who(), filler, [" Бензин 28 л из 56"])
-	_expect("Горловина, в руках бензин", _with_can(FUEL), filler, ["use+ залить бензин", " Бензин 28 л из 56"])
-	_expect("Горловина, в руках вода", _with_can(WATER), filler, [" Бензин 28 л из 56"])
-	_expect("Горловина, канистра пустая", _with_can(Canister.Fluid.NONE), filler, [" Бензин 28 л из 56"])
-	_expect("Горловина из салона", _with_can(FUEL, -1, true), filler, [])
-	_expect("Горловина с места водителя", _with_can(FUEL, 0), filler, [])
+	_expect_filler("Горловина без канистры", func() -> Someone: return _who(), [" Бензин 28 л из 56"])
+	_expect_filler("Горловина, в руках бензин", func() -> Someone: return _with_can(FUEL), ["use+ залить бензин", " Бензин 28 л из 56"])
+	_expect_filler("Горловина, в руках вода", func() -> Someone: return _with_can(WATER), [" Бензин 28 л из 56"])
+	_expect_filler("Горловина, канистра пустая", func() -> Someone: return _with_can(Canister.Fluid.NONE), [" Бензин 28 л из 56"])
+	_expect_filler("Горловина из салона", func() -> Someone: return _with_can(FUEL, -1, true), [])
+	_expect_filler("Горловина с места водителя", func() -> Someone: return _with_can(FUEL, 0), [])
 	_expect("Бак, в руках бензин: залить вместо снять", _with_can(FUEL), _use_of(P.FUEL_TANK), ["use+ залить бензин", " Бензин 28 л из 56"])
+	_expect("Бак из салона, в руках бензин", _with_can(FUEL, -1, true), _use_of(P.FUEL_TANK), ["use+ ! Бензин заливают снаружи", " Бензин 28 л из 56"])
 	_expect("Бак, в руках вода", _with_can(WATER), _use_of(P.FUEL_TANK), ["use+ снять бензобак" + busy, " Бензин 28 л из 56"])
 	_expect("Полный радиатор, в руках вода", _with_can(WATER), _use_of(P.RADIATOR), ["use+ ! Радиатор полный", " Вода 100 %"])
 	_bus.motor.water = 0.4 * EngineState.SYSTEM
@@ -334,18 +345,18 @@ func _fluids() -> void:
 	_expect("Помятый радиатор не течёт, но чинится", _who(), _use_of(P.RADIATOR), ["use+ снять радиатор", "extra+ запаять радиатор", " Вода 40 %, помят"])
 	_bus.motor.radiator = 0.5
 	_bus.motor.fuel = EngineState.TANK
-	_expect("Полный бак", _with_can(FUEL), filler, ["use+ ! Бак полный", " Бензин 56 л из 56"])
+	_expect_filler("Полный бак", func() -> Someone: return _with_can(FUEL), ["use+ ! Бак полный", " Бензин 56 л из 56"])
 	_bus.motor.fuel = 10.0
 	_bus.engine_on = true
 	var stop := "! Сначала заглушите мотор"
-	_expect("Мотор работает: не залить", _with_can(FUEL), filler, ["use+ " + stop, " Бензин 10 л из 56"])
+	_expect_filler("Мотор работает: не залить", func() -> Someone: return _with_can(FUEL), ["use+ " + stop, " Бензин 10 л из 56"])
 	_expect("Мотор работает: не запаять", _with_can(WATER), _use_of(P.RADIATOR), ["use+ " + stop, "extra+ " + stop, level])
 	_bus.engine_on = false
 	_bus.linear_velocity = Vector3(0, 0, 3)
-	_expect("На ходу: не залить", _with_can(FUEL), filler, ["use+ ! Сначала остановите машину", " Бензин 10 л из 56"])
+	_expect_filler("На ходу: не залить", func() -> Someone: return _with_can(FUEL), ["use+ ! Сначала остановите машину", " Бензин 10 л из 56"])
 	_bus.linear_velocity = Vector3.ZERO
 	_bus.net_parts &= ~(1 << P.FUEL_TANK)
-	_expect("Бака нет", _with_can(FUEL), filler, [" Здесь нет бензобака"])
+	_expect_filler("Бака нет", func() -> Someone: return _with_can(FUEL), [" Здесь нет бензобака"])
 
 
 ## Что можно с переднего места, никуда не целясь.
@@ -568,10 +579,10 @@ func _engine() -> void:
 	for it: Array in [[Vector3.ZERO, true, "стоит — мотор работает"], [Vector3(0, 0, 5), false, "едет — глохнет"]]:
 		_reset()
 		_bus.engine_on = true
-		_bus.net_seats = [7, 0, 0, 0, 0, 0, 0, 0] as Array[int]
+		_bus.net_seats = [7, 0, 0, 0] as Array[int]
 		_bus._engine_tick()
 		_bus.linear_velocity = it[0]
-		_bus.net_seats = [0, 0, 0, 0, 0, 0, 0, 0] as Array[int]
+		_bus.net_seats = [0, 0, 0, 0] as Array[int]
 		_bus._engine_tick()
 		check("Водитель вышел, машина " + it[2], _bus.engine_on == it[1])
 
@@ -666,6 +677,7 @@ func _live() -> void:
 	await _passenger()
 	await _through_side()
 	await _reseat()
+	await _salon_floor()
 	await _live_visors()
 	await _gear_keys()
 	await _salon_item()
@@ -815,7 +827,7 @@ func _doors() -> void:
 	door.perform(_me, &"sit")
 	check("Запоздалое «сесть» в закрытую дверь не проходит", _me._pending_bus == null and _bus.net_seats[0] == 0)
 	_seat_use(0).perform(_me, &"sit")
-	_seat_use(4).perform(_me, &"sit")
+	_seat_use(2).perform(_me, &"sit")
 	check("И на сиденье сквозь борт", _me._pending_bus == null)
 	_use_of(P.DOOR_2).perform(_me, &"enter")
 	check("И «залезть»", _me.net_vehicle_id == 0)
@@ -847,7 +859,7 @@ func _passenger() -> void:
 
 ## Из точки рядом с бортом луч проходит кузов насквозь, но сесть не предлагают.
 func _through_side() -> void:
-	for it: Array in [[Vector3(1.4, 0.01, -1.12), 4], [Vector3(1.4, 0.01, 0.26), 2]]:
+	for it: Array in [[Vector3(-1.4, 0.01, 0.26), 3], [Vector3(1.4, 0.01, 0.26), 2]]:
 		await _stand_at(it[0])
 		await _look((_seat_use(it[1]).get_node(^"Shape") as Node3D).global_position)
 		check("Смотрю сквозь борт на место %d" % it[1], _me._focus == _seat_use(it[1]) and _me._actions.is_empty(), str(_texts()))
@@ -884,16 +896,16 @@ func _reseat() -> void:
 	_bus.request_seat(-1, _me.player_id())
 	_me.net_seat = -1
 	_me._apply_layers()
-	_me.global_position = _bus.local_to_interior(_bus.seat_stand_local(4))
+	_me.global_position = _bus.local_to_interior(_bus.seat_stand_local(3))
 	await _wait(0.1)
-	await _look((_seat_use(4).get_node(^"Shape") as Node3D).global_position)
+	await _look((_seat_use(3).get_node(^"Shape") as Node3D).global_position)
 	await _press(KEY_F)
-	check("Стоя нажал F на сиденье: сел", _me.net_seat == 4)
-	await _look((_seat_use(5).get_node(^"Shape") as Node3D).global_position)
-	check("Сидя вижу соседнее место", _me._focus == _seat_use(5))
+	check("Стоя нажал F на сиденье: сел", _me.net_seat == 3)
+	await _look((_seat_use(2).get_node(^"Shape") as Node3D).global_position)
+	check("Сидя вижу соседнее место", _me._focus == _seat_use(2))
 	await _press(KEY_F, 0.6)
-	check("Удержал F: пересел", _me.net_seat == 5 and _bus.net_seats[4] == 0)
-	await _look((_seat_use(4).get_node(^"Shape") as Node3D).global_position)
+	check("Удержал F: пересел", _me.net_seat == 2 and _bus.net_seats[3] == 0)
+	await _look((_seat_use(3).get_node(^"Shape") as Node3D).global_position)
 	await _press(KEY_F)
 	check("Нажал F, глядя на место: встал, хотя двери закрыты", _me.net_seat == -1 and _me.net_vehicle_id == 1)
 	_me.global_position = _bus.local_to_interior(_bus.door_inside_local(2))
@@ -906,6 +918,37 @@ func _reseat() -> void:
 	await _press(KEY_F)
 	check("Открыл и нажал F: вышел", _me.net_vehicle_id == 0 and _open(2))
 	_bus.net_doors = 0
+
+
+## Сзади в салоне пусто: до задних дверей ходят свободно, а рычажок боковой двери виден отовсюду.
+func _salon_floor() -> void:
+	const LEVER := Vector3(-0.9, 1.161, -0.607)  # tools/build_body.py: fit.lever у Door2
+	_me.enter_vehicle(_bus, Vector3(0.0, 0.68, -0.3))
+	_me.net_yaw = 0.0  # лицом к задним дверям
+	_key(KEY_W, true)
+	await _wait(1.0)
+	check("Дошёл до задних дверей", absf(_me.net_local_pos.z + 1.856) < 0.05, str(_me.net_local_pos))
+	_me.net_yaw = -PI / 2
+	await _wait(0.5)
+	check("И в угол к борту", absf(_me.net_local_pos.x - 0.609) < 0.05 and absf(_me.net_local_pos.z + 1.856) < 0.05, str(_me.net_local_pos))
+	_me.net_yaw = PI
+	await _wait(0.5)
+	check("Кожух колеса не пускает сквозь себя", _me.net_local_pos.z < -1.5 and absf(_me.net_local_pos.y - Bukhanka.FLOOR_Y) < 0.05, str(_me.net_local_pos))
+	_key(KEY_SPACE, true)
+	await _wait(0.5)
+	_key(KEY_SPACE, false)
+	await _wait(0.5)
+	check("И с прыжка на нём не застрять", _me.net_local_pos.z < -1.5 and absf(_me.net_local_pos.y - Bukhanka.FLOOR_Y) < 0.05, str(_me.net_local_pos))
+	_key(KEY_W, false)
+	for at: Vector3 in [Vector3(-0.55, 0.68, -1.8), Vector3(0.0, 0.68, -1.8), Vector3(0.55, 0.68, -1.8), Vector3(-0.2, 0.68, -1.2)]:
+		_me.global_position = _bus.local_to_interior(at)
+		await _wait(0.1)
+		await _look(_bus.to_global(LEVER))
+		check("Рычажок боковой двери под прицелом от %s" % at, _me._focus == _use_of(P.DOOR_2), str(_texts()))
+		await _press(KEY_F, 0.6)
+		check("И дверь открывается", _open(2))
+		_bus.net_doors = 0
+	_me.exit_vehicle(_bus.door_outside_world(2))
 
 
 ## Аккумулятор на полу за сиденьем водителя: из салона он под прицелом, а сквозь борт владелец его не отдаст.
@@ -1017,7 +1060,7 @@ func _gear_keys() -> void:
 	_bus.four_wheel_drive = false
 	_bus.low_range = false
 	_bus.diff_lock = false
-	_bus.net_seats = [0, 0, 0, 0, 0, 0, 0, 0] as Array[int]
+	_bus.net_seats = [0, 0, 0, 0] as Array[int]
 	_me.request_seat(_bus, 1)
 	await _wait(0.1)
 	await _press(KEY_E)
@@ -1058,10 +1101,10 @@ func _push_notes() -> void:
 	await _stand_at(Vector3(0.6, 0.01, 3.4))
 	await _look(Vector3(0.6, 0.7, 2.08))
 	check("Смотрю на передок: как толкать", _texts() == [FREE], str(_texts()))
-	_bus.net_seats = [7, 0, 0, 0, 0, 0, 0, 0] as Array[int]
+	_bus.net_seats = [7, 0, 0, 0] as Array[int]
 	await _wait(0.05)
 	check("Водитель за рулём", _texts() == ["Упритесь и идите — толкать машину"], str(_texts()))
-	_bus.net_seats = [0, 0, 0, 0, 0, 0, 0, 0] as Array[int]
+	_bus.net_seats = [0, 0, 0, 0] as Array[int]
 	await _look(_use_of(P.RADIATOR).global_position)
 	check("На радиаторе её нет", FREE not in _texts() and "+снять радиатор" in _texts(), str(_texts()))
 	await _look(Vector3(0.6, 1.7, 1.6))

@@ -86,7 +86,7 @@ size = Vector3(0.4, 0.5, 0.95)
 size = Vector3(0.44, 0.46, 0.78)
 
 [sub_resource type="BoxShape3D" id="Shape_filler_use"]
-size = Vector3(0.16, 0.24, 0.26)
+size = Vector3(0.16, 0.21, 0.18)
 
 [sub_resource type="ConvexPolygonShape3D" id="Shape_body"]
 points = PackedVector3Array(0.9500, 0.6000, 1.7000, -0.9500, 0.6000, 1.7000, 0.9500, 0.6000, -2.1000, -0.9500, 0.6000, -2.1000, 0.9500, 0.7000, 2.0600, -0.9500, 0.7000, 2.0600, 0.9500, 0.7000, -2.2500, -0.9500, 0.7000, -2.2500, 0.9700, 1.1910, 2.0826, -0.9700, 1.1910, 2.0826, 0.9700, 1.1910, -2.2374, -0.9700, 1.1910, -2.2374, 0.9300, 1.8210, 1.6026, -0.9300, 1.8210, 1.6026, 0.9300, 1.8210, -2.1674, -0.9300, 1.8210, -2.1674, 0.8900, 2.0050, 1.1326, -0.8900, 2.0050, 1.1326, 0.8900, 2.0050, -1.9574, -0.8900, 2.0050, -1.9574)
@@ -122,8 +122,8 @@ size = Vector3(0.1, 1.294, 4.4)
 [sub_resource type="BoxShape3D" id="In_end"]
 size = Vector3(1.818, 1.294, 0.1)
 
-[sub_resource type="BoxShape3D" id="In_bench"]
-size = Vector3(0.36, 0.4, 1.22)
+[sub_resource type="BoxShape3D" id="In_arch"]
+size = Vector3(0.34, 0.5, 0.65)
 
 [sub_resource type="BoxShape3D" id="In_seat"]
 size = Vector3(0.62, 0.63, 0.455)
@@ -394,58 +394,6 @@ target_path = NodePath("../../..")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 0.07)
 shape = SubResource("Shape_bench_use")
 
-[node name="Seat4" type="Marker3D" parent="Seats"]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 0.68, 1.056, -1.12)
-
-[node name="Use" type="Area3D" parent="Seats/Seat4"]
-script = ExtResource("2_use")
-action = &"seat"
-index = 4
-target_path = NodePath("../../..")
-
-[node name="Shape" type="CollisionShape3D" parent="Seats/Seat4/Use"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.15, 0)
-shape = SubResource("Shape_seat_use")
-
-[node name="Seat5" type="Marker3D" parent="Seats"]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 0.68, 1.056, -1.72)
-
-[node name="Use" type="Area3D" parent="Seats/Seat5"]
-script = ExtResource("2_use")
-action = &"seat"
-index = 5
-target_path = NodePath("../../..")
-
-[node name="Shape" type="CollisionShape3D" parent="Seats/Seat5/Use"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.15, 0)
-shape = SubResource("Shape_seat_use")
-
-[node name="Seat6" type="Marker3D" parent="Seats"]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, -0.68, 1.056, -1.12)
-
-[node name="Use" type="Area3D" parent="Seats/Seat6"]
-script = ExtResource("2_use")
-action = &"seat"
-index = 6
-target_path = NodePath("../../..")
-
-[node name="Shape" type="CollisionShape3D" parent="Seats/Seat6/Use"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.15, 0)
-shape = SubResource("Shape_seat_use")
-
-[node name="Seat7" type="Marker3D" parent="Seats"]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, -0.68, 1.056, -1.72)
-
-[node name="Use" type="Area3D" parent="Seats/Seat7"]
-script = ExtResource("2_use")
-action = &"seat"
-index = 7
-target_path = NodePath("../../..")
-
-[node name="Shape" type="CollisionShape3D" parent="Seats/Seat7/Use"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.15, 0)
-shape = SubResource("Shape_seat_use")
-
 [node name="Stands" type="Node3D" parent="."]
 
 [node name="Stand2" type="Marker3D" parent="Stands"]
@@ -453,18 +401,6 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.15, 0.68, -0.25)
 
 [node name="Stand3" type="Marker3D" parent="Stands"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.15, 0.68, -0.25)
-
-[node name="Stand4" type="Marker3D" parent="Stands"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.68, -1.12)
-
-[node name="Stand5" type="Marker3D" parent="Stands"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.68, -1.6)
-
-[node name="Stand6" type="Marker3D" parent="Stands"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.68, -1.12)
-
-[node name="Stand7" type="Marker3D" parent="Stands"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.68, -1.6)
 
 [node name="InteriorShapes" type="Node3D" parent="."]
 
@@ -498,14 +434,14 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.303, -2.206)
 shape = SubResource("In_end")
 disabled = true
 
-[node name="BenchLeft" type="CollisionShape3D" parent="InteriorShapes"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.68, 0.856, -1.42)
-shape = SubResource("In_bench")
+[node name="ArchLeft" type="CollisionShape3D" parent="InteriorShapes"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.739, 0.906, -1.2104)
+shape = SubResource("In_arch")
 disabled = true
 
-[node name="BenchRight" type="CollisionShape3D" parent="InteriorShapes"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.68, 0.856, -1.42)
-shape = SubResource("In_bench")
+[node name="ArchRight" type="CollisionShape3D" parent="InteriorShapes"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.739, 0.906, -1.2104)
+shape = SubResource("In_arch")
 disabled = true
 
 [node name="SeatLeft" type="CollisionShape3D" parent="InteriorShapes"]
@@ -796,12 +732,26 @@ target_path = NodePath("../..")
 [node name="Shape" type="CollisionShape3D" parent="UnitUses/ClutchUse"]
 shape = SubResource("Shape_use_clutch")
 
-[node name="FillerUse" type="Area3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.95, 0.83, -0.107)
+[node name="FillerUses" type="Node3D" parent="."]
+
+[node name="FillerUse0" type="Area3D" parent="FillerUses"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.95, 0.8, -0.107)
 script = ExtResource("2_use")
 action = &"filler"
+index = 0
+target_path = NodePath("../..")
 
-[node name="Shape" type="CollisionShape3D" parent="FillerUse"]
+[node name="Shape" type="CollisionShape3D" parent="FillerUses/FillerUse0"]
+shape = SubResource("Shape_filler_use")
+
+[node name="FillerUse1" type="Area3D" parent="FillerUses"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.95, 0.8, 0.376)
+script = ExtResource("2_use")
+action = &"filler"
+index = 1
+target_path = NodePath("../..")
+
+[node name="Shape" type="CollisionShape3D" parent="FillerUses/FillerUse1"]
 shape = SubResource("Shape_filler_use")
 
 [node name="FusionSharedReplicator" type="FusionSharedReplicator" parent="."]

@@ -56,7 +56,7 @@ func _healthy() -> void:
 	car.motor = EngineState.new()
 	car.motor.temp = 85.0
 	car.net_parts = Bukhanka.ALL_PARTS
-	car.net_seats = [1, 0, 0, 0, 0, 0, 0, 0] as Array[int]
+	car.net_seats = [1, 0, 0, 0] as Array[int]
 	car.engine_on = true
 	car.dash_lamps._was_on = true  # уже работал: проверка ламп после пуска — отдельно, в _self_check
 	car.handbrake = 0.0
@@ -129,7 +129,7 @@ func _lamps() -> void:
 	_healthy()
 	car.engine_on = false
 	await _lit(["OilLamp", "BatteryLamp"], "Сел за руль, мотор заглушен: масло и аккумулятор")
-	car.net_seats = [0, 1, 0, 0, 0, 0, 0, 0] as Array[int]
+	car.net_seats = [0, 1, 0, 0] as Array[int]
 	await _lit([], "Только пассажир: не горят")
 	car.motor.health = 0.0
 	await _lit(["EngineLamp"], "Мотор заклинил")

@@ -174,6 +174,15 @@ func _canister() -> void:
 	item.drop(me)
 	await _ticks(3)
 	check("Положил канистру в салон", item.net_vehicle == bus and item.freeze and bus.cargo_bounds.grow(0.05).has_point(bus.to_local(item.global_position)))
+	check("Канистра стоит на полу", absf(item.net_local_pos.y - 0.225 - Bukhanka.FLOOR_Y) < 0.01, str(item.net_local_pos))
+	item.perform(me, item.use_area, &"take")
+	await _ticks(10)
+	me.net_pitch = -1.2
+	await _ticks(3)
+	item.drop(me)
+	await _ticks(3)
+	check("Положил, глядя вниз: стоит ровно", (Basis(item.net_local_rot).y).dot(Vector3.UP) > 0.999, str(item.net_local_rot))
+	me.net_pitch = 0.0
 	me.exit_vehicle(bus.door_outside_world(2))
 	await _ticks(3)
 	check("Вышел из салона через боковую дверь", me.vehicle() == null)
@@ -239,14 +248,15 @@ func _texts() -> Array:
 	return me._actions.map(func(a: Dictionary) -> String: return a.blocked if a.blocked else a.text)
 
 
-## Настоящими клавишами: горловина, бочка у старта, радиатор.
+## Настоящими клавишами: обе горловины, бочка у старта, радиатор.
 func _pour() -> void:
 	var can := get_tree().get_nodes_in_group(&"items")[1] as Canister
 	can.perform(me, can.use_area, &"take")
 	bus.motor.fuel = 40.0
 	await _go(Vector3(2.2, 0.0, -0.1))
-	await _look(bus.filler_use.global_position)
-	check("Горловина под прицелом", me._focus == bus.filler_use and "залить бензин" in _texts() and "Бензин 40 л из 56" in _texts(), str(_texts()))
+	var left := bus.filler_uses.get_child(0) as Interactable
+	await _look(left.global_position)
+	check("Горловина под прицелом", me._focus == left and "залить бензин" in _texts() and "Бензин 40 л из 56" in _texts(), str(_texts()))
 	await _hold(KEY_F, 2.0)
 	check("Отпустил F раньше: не залилось", bus.motor.fuel == 40.0 and can.net_amount == 20.0)
 	await _hold(KEY_F, 3.2)
@@ -254,6 +264,18 @@ func _pour() -> void:
 	check("Больше не влезает, причина видна", "Бак полный" in _texts(), str(_texts()))
 	await _look(bus.unit_uses.get_child(4).global_position)
 	check("Бак под прицелом: та же заливка", me._focus == bus.unit_uses.get_child(4) and "Бак полный" in _texts(), str(_texts()))
+	await _around(left, [["дверь водителя", Vector3(1.0, 1.0, 0.85), bus.door_uses.get_child(0)], ["бак", Vector3(1.0, 0.6, -0.1), bus.unit_uses.get_child(4)],
+			["переднее колесо", Vector3(0.9, 0.35, 1.0), bus.get_node(^"WheelUses/WheelUse0")], ["заднее колесо", Vector3(0.9, 0.35, -1.1), bus.get_node(^"WheelUses/WheelUse2")]])
+	var right := bus.filler_uses.get_child(1) as Interactable
+	bus.motor.fuel = 50.0
+	await _go(Vector3(-2.2, 0.0, 0.4))
+	await _look(right.global_position)
+	check("Правая горловина под прицелом", me._focus == right and "залить бензин" in _texts() and "Бензин 50 л из 56" in _texts(), str(_texts()))
+	await _hold(KEY_F, 3.2)
+	check("Залил справа в тот же бак", is_equal_approx(bus.motor.fuel, 54.0) and can.net_amount == 0.0 and me.net_held == can, "%.1f л, %s" % [bus.motor.fuel, can.display_name])
+	await _around(right, [["боковая дверь", Vector3(-1.0, 1.0, 0.1), bus.door_uses.get_child(2)], ["боковая дверь у нижней петли", Vector3(-1.0, 0.72, 0.13), bus.door_uses.get_child(2)],
+			["верхняя петля боковой двери", Vector3(-0.95, 1.68, 0.14), bus.door_uses.get_child(2)], ["дверь пассажира", Vector3(-1.0, 1.0, 0.85), bus.door_uses.get_child(1)],
+			["переднее колесо", Vector3(-0.9, 0.35, 1.0), bus.get_node(^"WheelUses/WheelUse1")]])
 	var drum := main.get_node(^"FuelSource") as FluidSource
 	me.global_position = drum.global_position + Vector3(-1.2, 0.1, 0.0)
 	await _ticks(3)
@@ -268,6 +290,23 @@ func _pour() -> void:
 	check("Радиатор под прицелом: вода и пайка", "Вода 50 %, пробит" in _texts() and "запаять радиатор" in _texts(), str(_texts()))
 	await _hold(KEY_R, 4.2)
 	check("Запаял", bus.motor.radiator == 1.0 and "запаять радиатор" not in _texts(), str(_texts()))
+
+
+## Горловина ловит прицел по всей нише и не отбирает его у соседей: стоя напротив, ближе к носу и ближе к корме.
+func _around(filler: Interactable, near: Array) -> void:
+	var side := signf(filler.position.x)
+	for z: float in [-0.8, 0.0, 0.8]:
+		await _go(Vector3(side * 2.2, 0.0, filler.position.z + z))
+		var lost := []
+		for at: Vector2 in [Vector2(-0.065, -0.09), Vector2(0.065, -0.09), Vector2(0.0, 0.08)]:  # края проёма: вдоль борта и по высоте
+			await _look(bus.to_global(filler.position + Vector3(side * 0.02, at.y, at.x)))
+			if me._focus != filler:
+				lost.append([at, me._focus])
+		for spot: Array in near:
+			await _look(bus.to_global(spot[1]))
+			if me._focus != spot[2]:
+				lost.append([spot[0], me._focus])
+		check("Горловина %s и соседи под прицелом, сдвиг %.1f м" % ["слева" if side > 0.0 else "справа", z], lost.is_empty(), str(lost))
 
 
 ## Склад у старта: взять новую деталь и сдать такую же.

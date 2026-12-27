@@ -2,7 +2,7 @@ class_name DriveTestBot
 extends Node
 ## Автотест езды. Первый игрок (мастер) сам водит по полигону: дорога, котлован с грязью, змейка
 ## с бочками и снова дорога. Чётные круги идут через глубокую грязь. Остальные едут пассажирами:
-## 25 с сидят, 12 с стоят в салоне. Каждый кадр меряем, где пассажиры относительно машины.
+## 25 с сидят, 12 с стоят в салоне; четвёртый игрок сидит впереди и не встаёт. Каждый кадр меряем, где пассажиры относительно машины.
 ## Машину, лежащую на боку дольше 2 с или застрявшую дольше 10 с, ставим на колёса.
 ## N — сменить камеру: погоня, салон, глаза игрока (там работают и его V, B).
 
@@ -121,13 +121,13 @@ var _lap := 0
 
 
 func _ride(delta: float) -> void:
-	var seat := 2 + (Net.local_id() - 2) % 6
+	var seat: int = [2, 3, 1][(Net.local_id() - 2) % 3]
 	_phase += delta
 	if _phase < SIT_TIME:
 		if player.net_seat < 0 and player._pending_bus == null:
 			player.request_seat(bus, seat)
 	elif _phase < SIT_TIME + STAND_TIME:
-		if player.net_seat >= 0:
+		if player.net_seat >= 0 and not Bukhanka.CAB_SEAT_EXIT_DOOR.has(player.net_seat):  # с переднего места вышел бы наружу
 			player.stand_up()
 	else:
 		_phase = 0.0

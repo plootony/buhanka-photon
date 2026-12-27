@@ -343,7 +343,7 @@ func _front_hits() -> void:
 
 
 func _stalls() -> void:
-	bus.net_seats = [me.player_id(), 0, 0, 0, 0, 0, 0, 0] as Array[int]
+	bus.net_seats = [me.player_id(), 0, 0, 0] as Array[int]
 	bus.request_engine(true)
 	check("С бензином заводится", bus.engine_on)
 	bus.motor.fuel = 0.0
@@ -384,7 +384,7 @@ func _stalls() -> void:
 	bus.low_range = false
 	bus.diff_lock = false
 	bus.net_tires = 0
-	bus.net_seats = [0, 0, 0, 0, 0, 0, 0, 0] as Array[int]
+	bus.net_seats = [0, 0, 0, 0] as Array[int]
 	bus.motor = EngineState.new()
 
 
@@ -442,6 +442,19 @@ func _pouring() -> void:
 	await _beside(Vector3(9.0, 0.0, 0.0))
 	me.pour_held(bus, P.FUEL_TANK)
 	check("Издалека не примет", bus.motor.fuel == 0.0 and is_equal_approx(cans[1].net_amount, 14.0))
+	me.enter_vehicle(bus, bus.door_inside_local(2))
+	await _ticks(3)
+	me.pour_held(bus, P.FUEL_TANK)
+	check("Из салона не примет", bus.motor.fuel == 0.0 and is_equal_approx(cans[1].net_amount, 14.0))
+	me.exit_vehicle(bus.door_outside_world(2))
+	await _ticks(3)
+	# До правой горловины отсюда 2,5 м, до самого бака — больше REACH.
+	await _beside(Vector3(-3.35, 0.0, 0.376))
+	me.pour_held(bus, P.FUEL_TANK)
+	check("Справа, у горловины: примет", is_equal_approx(bus.motor.fuel, 14.0) and cans[1].net_amount == 0.0, "%.1f л" % bus.motor.fuel)
+	bus.motor.fuel = 0.0
+	cans[1].fill(FUEL)
+	cans[1].leave(14.0)
 	await _beside(Vector3(2.0, 0.0, -0.1))
 
 	# Ответ потерялся, просьба пришла второй раз.
@@ -526,7 +539,7 @@ func _owner() -> void:
 ## Чего не хватает охлаждению: строка всегда, сообщение — раз за пуск.
 func _coolant_lack() -> void:
 	var toast := get_tree().get_first_node_in_group(&"hud").toast_label as Label
-	bus.net_seats = [me.player_id(), 0, 0, 0, 0, 0, 0, 0] as Array[int]
+	bus.net_seats = [me.player_id(), 0, 0, 0] as Array[int]
 	for it: Array in [[1.0, true, "", ""], [0.7, true, "", ""], [0.5, true, "мало воды", "Мало воды"], [0.05, true, "нет воды", "Нет воды"], [0.0, false, "нет радиатора", "Нет радиатора"]]:
 		bus.net_parts = Bukhanka.ALL_PARTS if it[1] else Bukhanka.ALL_PARTS & ~(1 << Bukhanka.Part.RADIATOR)
 		bus.motor = EngineState.new()
@@ -559,4 +572,4 @@ func _coolant_lack() -> void:
 	check("Пробит и воды мало: обе беды", "мало воды, течёт" in bus.engine_text(), bus.engine_text())
 	bus.motor = EngineState.new()
 	bus.engine_on = false
-	bus.net_seats = [0, 0, 0, 0, 0, 0, 0, 0] as Array[int]
+	bus.net_seats = [0, 0, 0, 0] as Array[int]

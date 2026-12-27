@@ -129,14 +129,17 @@ func drop(player: Node) -> void:
 	if bus:
 		# Кладём в салон: дальше предмет едет вместе с машиной.
 		net_vehicle = bus
-		# Кладём на пол салона и не даём положить предмет «сквозь стену».
+		# Ставим ровно на пол салона и не даём положить предмет «сквозь стену».
+		var turn := (bus.global_basis.inverse() * global_basis).orthonormalized()
+		turn = Basis(Quaternion(turn.y, Vector3.UP)) * turn
+		var room := Transform3D(turn, Vector3.ZERO) * rest_box()
 		var local := bus.world_to_local(drop_point)
 		var box: AABB = bus.cargo_bounds
 		net_local_pos = Vector3(
-			clampf(local.x, box.position.x, box.end.x),
+			clampf(local.x, box.position.x - room.position.x, box.end.x - room.end.x),
 			rest_height(bus),
-			clampf(local.z, box.position.z, box.end.z))
-		net_local_rot = (bus.global_basis.inverse() * global_basis).get_rotation_quaternion()
+			clampf(local.z, box.position.z - room.position.z, box.end.z - room.end.z))
+		net_local_rot = turn.get_rotation_quaternion()
 	else:
 		net_vehicle = null
 		global_position = drop_point
@@ -144,9 +147,14 @@ func drop(player: Node) -> void:
 	_apply_physics_state()
 
 
-## Высота, на которой предмет лежит в салоне. Детали машины переопределяют.
+## Высота, на которой предмет стоит на полу салона.
 func rest_height(bus: Bukhanka) -> float:
-	return bus.cargo_bounds.position.y
+	return bus.FLOOR_Y - rest_box().position.y
+
+
+## Рамка предмета в его осях. Детали машины переопределяют.
+func rest_box() -> AABB:
+	return ($Mesh as MeshInstance3D).get_aabb()
 
 
 ## Только что созданную деталь отдаём в руки тому, кто её снял. Место, куда она ляжет,

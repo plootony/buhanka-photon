@@ -59,7 +59,7 @@ Fusion подключается как GDExtension-аддон в `addons/fusion`
 | Объект | Корень сцены | Режим владения | Кто владеет | Трансформ | Реплицируемые свойства |
 | --- | --- | --- | --- | --- | --- |
 | Игрок | `CharacterBody3D` | Player Attached | Сам игрок | Вручную (root replication = None) | `net_vehicle` (Node), `net_pos`, `net_yaw`, `net_pitch`, `net_seat`, `net_anim`, `net_nickname`, `net_held` (Node) |
-| Буханка | `VehicleBody3D` | Transaction | Водитель, или последний водитель | AUTO + Forecast | `net_steer`, `net_throttle`, `net_brake`, `net_seats` (Array\[int\], 8), `net_doors` (int, битовая маска), `net_parts` (int, битовая маска) |
+| Буханка | `VehicleBody3D` | Transaction | Водитель, или последний водитель | AUTO + Forecast | `net_steer`, `net_throttle`, `net_brake`, `net_seats` (Array\[int\], 4), `net_doors` (int, битовая маска), `net_parts` (int, битовая маска) |
 | Предмет | `RigidBody3D` | Transaction | Тот, кто поднял или бросил | AUTO + Forecast, в руках следует за рукой | `net_holder` (Node), `net_vehicle` (Node), `net_local_pos` |
 | Мир | `Node` | Master Client | Мастер-клиент, передаётся сам | Нет | Время суток, погода, seed спавна лута |
 
@@ -122,7 +122,7 @@ Fusion подключается как GDExtension-аддон в `addons/fusion`
 | --- | --- |
 | `autoload/net.gd` | Подключение к Photon, комната на 4 игрока, слои физики, клавиши |
 | `player/player.gd` + `.tscn` | Персонаж: тело для физики (в мире или в отсеке), Visual с камерой, луч взаимодействия, сиденья, передача предмета, RPC «похлопать по плечу» |
-| `vehicle/bukhanka.gd` + `.tscn` | Буханка-заглушка на `VehicleBody3D`: владение, 8 сидений, 4 двери (одна сдвижная), `net_parts`, руль и педали, отсек салона |
+| `vehicle/bukhanka.gd` + `.tscn` | Буханка-заглушка на `VehicleBody3D`: владение, 4 сиденья, 4 двери (одна сдвижная), `net_parts`, руль и педали, отсек салона |
 | `items/pickup_item.gd` + `canister.tscn` | Канистра: взять, бросить, положить в салон, передать |
 | `interaction/interactable.gd` | Зона для луча взаимодействия, передаёт нажатие владельцу объекта |
 | `game/game.gd`, `hud.gd`, `main.tscn` | Меню, спавн, подсказки на экране |

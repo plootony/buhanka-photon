@@ -31,7 +31,7 @@ MATS = {k: bpy.data.materials.new("Slot_" + k)
         for k in ("paint", "black", "chrome", "glass", "lamp", "amber", "red", "rubber", "steel", "cloth", "frame", "bottom",
                   "disc", "tire", "cast", "alu", "mastic", "vinyl", "zinc", "clean", "panel", "bright", "label", "felt",
                   "gloss", "plastic", "shiny", "mirror", "reflect", "clear", "amberl", "redl", "ruby", "nut",
-                  "taila", "tailm", "tailr", "tailin", "lampin", "brass", "pane", "seal", "revg", "revin", "numg", "satin")}
+                  "taila", "tailm", "tailr", "tailin", "lampin", "brass", "pane", "seal", "revg", "revin", "numg", "satin", "bay")}
 MATS[fit.SLOT] = bpy.data.materials.new("Slot_fit")      # фурнитура дверей: tools/door_fit.py
 mk.setup(MATS, FULL)
 for k, c in (("paint", (.18, .22, .08)), ("black", (.02, .02, .02)), ("chrome", (.7, .7, .7)), ("glass", (.25, .3, .32)), ("pane", (.05, .06, .06)),
@@ -42,7 +42,7 @@ for k, c in (("paint", (.18, .22, .08)), ("black", (.02, .02, .02)), ("chrome", 
              ("gloss", (.01, .01, .01)), ("plastic", (.04, .04, .04)), ("shiny", (.8, .8, .8)), ("mirror", (.8, .85, .9)), ("reflect", (.9, .9, .9)),
              ("clear", (.8, .9, .9)), ("amberl", (1, .3, .02)), ("redl", (.6, .01, .01)), ("ruby", (.6, .01, .02)), ("nut", (.5, .5, .5)),
              ("taila", (1, .3, .02)), ("tailm", (.2, .01, .02)), ("tailr", (.6, .01, .01)), ("tailin", (.2, .05, .02)), ("lampin", (.5, .5, .5)), ("brass", (.6, .45, .2)),
-             ("revg", (.7, .75, .8)), ("revin", (.6, .6, .6)), ("numg", (.5, .5, .5)), ("satin", (.02, .02, .02))):
+             ("revg", (.7, .75, .8)), ("revin", (.6, .6, .6)), ("numg", (.5, .5, .5)), ("satin", (.02, .02, .02)), ("bay", (.18, .22, .08))):
     MATS[k].diffuse_color = c + (1,)              # только для предпросмотра; в игре цвет даёт запечённая текстура
 CUT = bpy.data.materials.new("Cut")             # стенки резаков: после выреза удаляются
 
@@ -638,7 +638,7 @@ def fold_edges(bm):
 
 
 def blacken(bm, o, poly, view):
-    """Дно выштамповки внутри контура — чёрное: ниша горловины, чашка под ручкой."""
+    """Дно выштамповки внутри контура — чёрное: чашка под ручкой."""
     if MATS["mastic"].name not in o.data.materials:
         o.data.materials.append(MATS["mastic"])
     k = next(i for i, m in enumerate(o.data.materials) if m == MATS["mastic"])
@@ -651,6 +651,62 @@ def blacken(bm, o, poly, view):
                 f.normal_update()
                 if f.normal.dot(view) > .02:
                     f.material_index = k
+
+
+def fuel_half(h, g=0.0):
+    """Полуширина ниши горловины на высоте h, мм: верх — полукруг, бока чуть расходятся книзу. g — припуск наружу (кожух)."""
+    fu = U.FUEL
+    r = fu["w"] / 2
+    c = fu["h1"] - r
+    return (r + (fu["low"] - fu["w"]) / 2 * (c - h) / (c - fu["h0"]) if h < c else math.sqrt(max(0, r * r - (h - c) ** 2))) + g
+
+
+def fuel_deep(h, u=0.0, g=0.0):
+    """Глубина свода на высоте h и доле u полуширины: полуворонка — от кромки сверху до самого глубокого места у полки."""
+    fu = U.FUEL
+    t = min(1, max(0, (fu["h1"] - h) / (fu["h1"] - fu["h0"])))
+    return (fu["deep"] * t ** .6 + g) * max(0, 1 - abs(u) ** 2.2) ** (1 / 2.2)
+
+
+FUEL_ARC = 28 if FULL else 18                    # отрезков в полукруге проёма
+
+
+def fuel_outline(sg):
+    """Проём горловины в плоскости борта (X, H) против часовой: дуга и два острых нижних угла."""
+    fu = U.FUEL
+    r, x_ = fu["w"] / 2, fu["left"] if sg > 0 else fu["right"]
+    arc = [(x_ + r * math.cos(math.pi * k / FUEL_ARC), fu["h1"] - r + r * math.sin(math.pi * k / FUEL_ARC)) for k in range(FUEL_ARC + 1)]
+    return arc + [(x_ - fu["low"] / 2, fu["h0"]), (x_ + fu["low"] / 2, fu["h0"])]
+
+
+def fuel_level(sg, deep, g=0.0, n=None):
+    """Где свод (с припуском g) глубже deep: контур (X, H) против часовой, снизу — прямая под полкой."""
+    fu, n = U.FUEL, n or (12 if FULL else 7)
+    x_, top = fu["left"] if sg > 0 else fu["right"], fu["h1"] - (fu["h1"] - fu["h0"]) * ((deep - g) / fu["deep"]) ** (1 / .6)
+    side = []
+    for k in range(1, n + 1):
+        h = top + (fu["h0"] - top) * (k / n) ** 2              # у вершины чаще: контур там круглый
+        side.append((fuel_half(h, g) * max(0, 1 - (deep / fuel_deep(h, 0, g)) ** 2.2) ** (1 / 2.2), h))
+    side[-1] = (side[-1][0], fu["h0"] - g)
+    return [(x_ + w, h) for w, h in side[::-1]] + [(x_, top)] + [(x_ - w, h) for w, h in side]
+
+
+def cut_through(bm, poly, view, deep):
+    """Сквозной вырез выпуклого контура в одной стороне борта: deep = 0 — наружной, WALL — внутренней."""
+    lo, hi = [[f_(q[i] for q in poly) for i in (0, 1)] for f_ in (min, max)]
+    faces = []
+    for f in bm.faces:
+        if f.normal.dot(view) * (-1 if deep else 1) < .15:
+            continue
+        uv = [flat_uv(v.co, view) for v in f.verts]
+        c = f.calc_center_median()
+        if c.x * view.x > 0 and all(max(q[i] for q in uv) > lo[i] and min(q[i] for q in uv) < hi[i] for i in (0, 1)) \
+                and abs(SKIN.find_nearest(c)[3] * 1000 - deep) < 6:
+            faces.append(f)
+    inside = imprint(bm, faces, poly, view, set(), [])
+    if not inside:
+        raise RuntimeError("вырез мимо борта: %s" % (poly[0],))
+    bmesh.ops.delete(bm, geom=inside, context="FACES")
 
 
 def door_cups():
@@ -703,11 +759,8 @@ if not os.environ.get("NOTHICK"):
         q0, q1, q2 = U.REAR_QUARTER              # выштамповка заднего угла: задний край завален
         lean = lambda d, f=slot_outline(q0, q1, 1432, 1872, 92, 6, 84): [(u - (q1 - q2) * max(0, (u - q0) / (q1 - q0)) * (v - 1432) / 440, v) for u, v in f(d)]
         stamp(bm, lean, view, press)
-        fu, w_ = U.FUEL, U.FUEL["w"] / 2         # ниша горловины бака: верх — полукруг
-        xf = fu["left"] if view.x > 0 else fu["right"]
-        niche = slot_outline(xf - w_, xf + w_, fu["h0"], fu["h1"], 14, 5, w_ - .5)
-        stamp(bm, niche, view, ((3, 2), (12, 32)))
-        blacken(bm, body, niche(2.5), view)
+        cut_through(bm, fuel_outline(view.x), view, 0)                                 # проём горловины бака: сама ниша — «Горловины баков»
+        cut_through(bm, fuel_level(view.x, WALL - 6), view, WALL)                      # и место для её свода во внутренней стенке
     ts, deep_ = U.TAIL_STAMP, U.TAIL_STAMP["deep"]               # ниша фонаря: дно — плоскость поперёк машины, кромки завальцованы, к борту сходит на нет
 
 
@@ -1809,14 +1862,7 @@ for sg, dn in ((1, "Door3"), (-1, "Door4")):
             leaf_hinge(sg, h_, c, ax, group)
         mount("Hinge", group)
 
-# --- Борта: горловины баков в тёмных нишах, жалюзи, габаритные фонари
-fu = U.FUEL
-for sg, x_ in ((1, fu["left"]), (-1, fu["right"])):
-    c, n = on_side(x_ - 14, 812, sg, -.033)
-    a = (n + UP * .25).normalized()
-    mk.turned("gloss", c - a * .004, a, ((0, .040), (.010, .040), (.012, .034), (.020, .033), (.023, .028)), 20 if FULL else 14, 0)      # пробка
-    pad("plastic", c + a * .017, a, UP + FWD * .6, .014, .056, .006, ((0, 0), (.008, .001), (.010, .003)))                              # ручка пробки
-mount("Flap", "Body")
+# --- Борта: жалюзи, габаритные фонари
 lv = U.LOUVRES
 for k in range(lv["n"]):                           # жалюзи справа под глухой панелью: штампованные козырьки
     h_ = lv["top"] - k * lv["pitch"]
@@ -1906,7 +1952,7 @@ for sg in (1, -1):
 mount("Wipers", "Body")
 
 
-# ------------------------------------------------------------------ Салон: пол, кожухи колёс, лавки, кожух мотора, кабина
+# ------------------------------------------------------------------ Салон: пол, кожухи колёс, лавка, кожух мотора, кабина
 # Детали салона собираются открытыми листами с заданной стороной (изнанка у стен и пола не видна и не строится),
 # поэтому объект сдаётся с fix=False: нормали здесь уже верные.
 FY, IX, PZ, BZ, DY = U.FLOOR_Y, U.INNER_X - .004, U.PARTITION_Z, U.BACK_IN_Z, U.CAB_DY
@@ -2062,6 +2108,36 @@ def cushion(mat, o, u, w, n, h, su=(), sw=(), R=.028):
         mk.loft("black", sec + [sec[0]], caps=False, bevel=0)
 
 
+TRIM = WALL + 9                                    # лицо обивки борта от наружной краски, мм
+
+
+def trim_at(sg, X, H, d=0.0):
+    """Точка на лице обивки борта (или на d мм от неё в салон) ровно на высоте H: стенка чуть наклонена."""
+    h = H
+    for _ in range(3):
+        p = on_side(X, h, sg, -(TRIM + d) / 1000)[0]
+        h += H - (p.y - U.YG) * 1000
+    return p
+
+
+PANEL_N = {}                     # точка обивки (оси игры, до миллиметра) → её нормаль по форме двери или борта
+at_mm = lambda q: tuple(round(c, 3) for c in q)
+
+
+def panel_normals(o):
+    """Нормали обивки — по форме двери или борта: по граням на мелких клетках была видна полоса смены тона."""
+    me = o.data
+    new = [c.vector.copy() for c in me.corner_normals]
+    for p in me.polygons:
+        if me.materials[p.material_index] == MATS["panel"]:
+            for l in p.loop_indices:
+                x, y, z = me.vertices[me.loops[l].vertex_index].co
+                n = PANEL_N.get(at_mm((x, z, -y)))
+                if n and Vector((n.x, -n.z, n.y)).dot(p.normal) > .8:      # завёрнутый край остаётся гранёным
+                    new[l] = Vector((n.x, -n.z, n.y))
+    me.normals_split_custom_set(new)
+
+
 lined = []                                         # что закрыто обивкой: X, H и борт
 
 
@@ -2072,13 +2148,37 @@ def lining(sg, X0, X1, H0, H1):
     hs = sorted({H0, H0 + e, H1 - e, H1} | {h for h in ((800, 900, 1030, 1140, 1240, U.BELT - 20, U.BELT, U.BELT + 20, U.DRIP - 15, 1915, 1935) if FULL else ((1030, 1200) if X0 < 1900 else ()) + (U.BELT - 15, U.BELT + 15, U.DRIP - 15, 1935)) if H0 + 2 * e < h < H1 - 2 * e})
     def at(x_, h_, d):
         return on_side(x_, h_, sg, -(W0 + d))[0]
-    grid("panel", [[at(x_, h_, .009 if 0 < i < len(xs) - 1 and 0 < j < len(hs) - 1 else -.003) for j, h_ in enumerate(hs)]
-                   for i, x_ in enumerate(xs)], XV * -sg)
+    xf = U.FUEL["left" if sg > 0 else "right"]
+    hole = fuel_level(sg, TRIM - 1.5) if X0 < xf < X1 and H0 < U.FUEL["h0"] < H1 else None       # свод ниши горловины выступает за обивку
+    if hole:
+        ra, rb, rc, rd = xf - 62, xf + 62, U.FUEL["h0"] - 12, max(q[1] for q in hole) + 12
+        xs, hs = sorted(xs + [ra, rb]), sorted(hs + [rc, rd])
+    rows = [[at(x_, h_, .009 if 0 < i < len(xs) - 1 and 0 < j < len(hs) - 1 else -.003) for j, h_ in enumerate(hs)] for i, x_ in enumerate(xs)]
+    if hole:                                       # лист вокруг выреза: те же клетки, а вместо средних — плоский кусок до контура; точки общие, иначе виден шов
+        from mathutils.geometry import tessellate_polygon
+        i0, i1, j0, j1 = xs.index(ra), xs.index(rb), hs.index(rc), hs.index(rd)
+        b, n = len(mk.V), len(hs)
+        mk.V.extend(tuple(q) for r in rows for q in r)
+        mk.V.extend(tuple(trim_at(sg, *q)) for q in hole)
+        PANEL_N.update((at_mm(rows[i][j]), -on_side(xs[i], hs[j], sg)[1]) for i in range(1, len(xs) - 1) for j in range(1, n - 1))
+        PANEL_N.update((at_mm(trim_at(sg, *q)), -on_side(*q, sg)[1]) for q in hole)
+        frame = [(i, j0) for i in range(i0, i1)] + [(i1, j) for j in range(j0, j1)] + [(i, j1) for i in range(i1, i0, -1)] + [(i0, j) for j in range(j1, j0, -1)]
+        loops = [[b + i * n + j for i, j in frame], [b + len(xs) * n + k for k in range(len(hole))]]
+        ids = loops[0] + loops[1]
+        fs = [(b + i * n + j, b + (i + 1) * n + j, b + (i + 1) * n + j + 1, b + i * n + j + 1) for i in range(len(xs) - 1) for j in range(n - 1)
+              if not (i0 <= i < i1 and j0 <= j < j1)] + [tuple(ids[q] for q in t) for t in tessellate_polygon([[Vector(mk.V[q]) for q in r] for r in loops])]
+        for f in fs:
+            p = [Vector(mk.V[q]) for q in f[:3]]
+            mk.F.append((f if (p[1] - p[0]).cross(p[2] - p[0]).x * sg < 0 else f[::-1], "panel"))
+    else:
+        grid("panel", rows, XV * -sg)
     ya, yb = [(at(X0, h_, 0).y - U.YG) * 1000 for h_ in (H0, H1)]           # у скоса крыши лист ниже своей точки снаружи
     lined.append((sg, X0 + 10, X1 - 10, ya + 10, yb - 10))
     nx, ny = max(1, round((X1 - X0 - 50) / 260)), max(1, round((H1 - H0 - 50) / 330))
     pts = [(X0 + 22 + (X1 - X0 - 44) * k / nx, h_) for h_ in (H0 + 22, H1 - 20) for k in range(nx + 1)]
     pts += [(x_, H0 + (H1 - H0) * k / ny) for x_ in (X0 + 22, X1 - 22) for k in range(1, ny)]
+    if hole:                                       # винт из-под отбортовки кожуха — в сторону
+        pts = [(xf + math.copysign(80, x_ - xf) if h_ < rd and abs(x_ - xf) < 80 else x_, h_) for x_, h_ in pts]
     for x_, h_ in pts:
         c_, n_ = on_side(x_, h_, sg, -(W0 + .0088))
         vinyl_screws([c_], -n_)
@@ -2118,8 +2218,8 @@ if FULL:                                           # рифлёнка: «чеч�
 else:
     for k in range(13):
         x_ = -IX + .08 + k * (2 * IX - .16) / 12
-        for za, zb in ((BZ + .08, RZ - AL - .04), (RZ + AL + .08, HZ[0] - .02 if abs(x_) < .19 else PZ)) if abs(x_) > .52 or abs(x_) < .19 \
-                else ((BZ + .08, JZ - .02), (JZ + .02, PZ)):
+        for za, zb in ((BZ + .08, RZ - AL - .04), (RZ + AL + .08, PZ)) if abs(x_) > .52 \
+                else ((BZ + .08, JZ - .02), (JZ + .02, HZ[0] - .02 if abs(x_) < .19 else PZ)):
             bead("rubber", [(x_, FY, za), (x_, FY, zb)], YV, .024, .004)
 for z_ in (BZ + .005, BZ + .03, BZ + .055):        # порог задних дверей: рифлёная накладка
     bead("steel", [(-.72, FY + .002, z_), (.72, FY + .002, z_)], YV, .010, .0035)
@@ -2127,9 +2227,9 @@ slab("steel", (-.735, FY - .02, BZ - .012), (.735, FY + .002, BZ + .068), "y")
 
 for sg in (1, -1):
     # кожух заднего колеса: скруглённые бока, отбортовка на пол с винтами
-    def arch(d, dx, th=0.0, n=24 if FULL else 12):
+    def arch(d, dx, th=0.0, n=24 if FULL else 16):
         return [Vector((sg * (AW + dx + th), FY - .002 + (AH - d - th) * math.sin(math.pi * k / n), RZ + (AL - d - th) * math.cos(math.pi * k / n))) for k in range(n + 1)]
-    na = 6 if FULL else 3
+    na = 6 if FULL else 4
     prof = [(AR * (1 - math.sin(t)), AR * (1 - math.cos(t))) for t in (math.pi / 2 * k / na for k in range(na + 1))] + [(0, IX + .002 - AW)]
     mid = Vector((-sg * .5, 1, 0))
     grid("clean", [arch(d, dx) for d, dx in prof], mid)
@@ -2145,27 +2245,31 @@ for sg in (1, -1):
     screws("zinc", [lip[0].lerp(lip[1], t) for t in (.2, .8)] + [lip[-1].lerp(lip[-2], t) for t in (.2, .8)]
            + [Vector((lip[len(lip) // 2].x, FY, RZ + z_)) for z_ in (-.20, -.07, .07, .20)], YV, .007, .006)
 
-    # продольные лавки по бортам: на них места 4…7. Каркас из труб: ноги с лапами, распорки, крепление к борту
-    ZA, ZB = -2.03, -.81
-    cushion("cloth", Vector((sg * .50, U.SEAT_Y - .075, ZA)), Vector((0, 0, ZB - ZA)), Vector((sg * .365, 0, 0)), YV, .075, (.25, .5, .75), (.5,))
-    slab("black", (sg * .505, U.SEAT_Y - .085, ZA + .005), (sg * .860, U.SEAT_Y - .075, ZB - .005), "Y")
-    ty, nt = U.SEAT_Y - .097, 8 if FULL else 6
-    for x_ in (.53, .84):
-        pipe("black", [(sg * x_, ty, ZA + .02), (sg * x_, ty, ZB - .02)], .0125, nt)
-    for z_ in (ZA + .05, RZ - .42, ZB - .05):
-        pipe("black", [(sg * .53, FY + .003, z_), (sg * .53, ty, z_)], .0125, nt)
-        pipe("black", [(sg * .53, ty, z_), (sg * (IX - .004), ty, z_)], .010, nt)
-        pipe("black", [(sg * .53, FY + .10, z_), (sg * .80, ty - .006, z_)], .008, nt)                # распорка
-        slab("black", (sg * .500, FY, z_ - .024), (sg * .560, FY + .0055, z_ + .024), "y")                # лапа
-        screws("zinc", [(sg * x_, FY + .0055, z_) for x_ in (.509, .551)], YV, .006, .004)
-        slab("black", (sg * (IX - .010), ty - .035, z_ - .022), (sg * IX, ty + .035, z_ + .022), "X" if sg > 0 else "x")
-        screws("zinc", [(sg * (IX - .010), ty + q, z_) for q in (-.025, .025)], XV * -sg, .006, .004)
-    # спинка ниже окон, на трёх скобах к борту
-    cushion("cloth", Vector((sg * .850, U.SEAT_Y + .075, ZA)), Vector((0, 0, ZB - .06 - ZA)), Vector((0, .235, 0)), XV * -sg, .040, (.25, .5, .75), (), .016)
-    slab("black", (sg * .850, U.SEAT_Y + .08, ZA + .005), (sg * .856, U.SEAT_Y + .305, ZB - .065), "x" if sg > 0 else "X")
-    for z_ in (ZA + .10, -1.45, ZB - .16):
-        slab("black", (sg * .851, U.SEAT_Y + .20, z_ - .02), (sg * .883, U.SEAT_Y + .325, z_ + .02))
-        screws("zinc", [(sg * .851, U.SEAT_Y + .317, z_)], XV * -sg, .006, .004)
+    # низ борта за кожухом до пола: стенка там местами чёрная, как в нише колеса, а из салона видна
+    grid("clean", [[on_side(3655 + 520 * k / 12, h_, sg, -W0 - .002)[0] for h_ in (706, 740)] for k in range(13)], XV * -sg)
+
+    if U.SALON_GEAR:
+        # продольные лавки по бортам: на них места 4…7. Каркас из труб: ноги с лапами, распорки, крепление к борту
+        ZA, ZB = -2.03, -.81
+        cushion("cloth", Vector((sg * .50, U.SEAT_Y - .075, ZA)), Vector((0, 0, ZB - ZA)), Vector((sg * .365, 0, 0)), YV, .075, (.25, .5, .75), (.5,))
+        slab("black", (sg * .505, U.SEAT_Y - .085, ZA + .005), (sg * .860, U.SEAT_Y - .075, ZB - .005), "Y")
+        ty, nt = U.SEAT_Y - .097, 8 if FULL else 6
+        for x_ in (.53, .84):
+            pipe("black", [(sg * x_, ty, ZA + .02), (sg * x_, ty, ZB - .02)], .0125, nt)
+        for z_ in (ZA + .05, RZ - .42, ZB - .05):
+            pipe("black", [(sg * .53, FY + .003, z_), (sg * .53, ty, z_)], .0125, nt)
+            pipe("black", [(sg * .53, ty, z_), (sg * (IX - .004), ty, z_)], .010, nt)
+            pipe("black", [(sg * .53, FY + .10, z_), (sg * .80, ty - .006, z_)], .008, nt)                # распорка
+            slab("black", (sg * .500, FY, z_ - .024), (sg * .560, FY + .0055, z_ + .024), "y")                # лапа
+            screws("zinc", [(sg * x_, FY + .0055, z_) for x_ in (.509, .551)], YV, .006, .004)
+            slab("black", (sg * (IX - .010), ty - .035, z_ - .022), (sg * IX, ty + .035, z_ + .022), "X" if sg > 0 else "x")
+            screws("zinc", [(sg * (IX - .010), ty + q, z_) for q in (-.025, .025)], XV * -sg, .006, .004)
+        # спинка ниже окон, на трёх скобах к борту
+        cushion("cloth", Vector((sg * .850, U.SEAT_Y + .075, ZA)), Vector((0, 0, ZB - .06 - ZA)), Vector((0, .235, 0)), XV * -sg, .040, (.25, .5, .75), (), .016)
+        slab("black", (sg * .850, U.SEAT_Y + .08, ZA + .005), (sg * .856, U.SEAT_Y + .305, ZB - .065), "x" if sg > 0 else "X")
+        for z_ in (ZA + .10, -1.45, ZB - .16):
+            slab("black", (sg * .851, U.SEAT_Y + .20, z_ - .02), (sg * .883, U.SEAT_Y + .325, z_ + .02))
+            screws("zinc", [(sg * .851, U.SEAT_Y + .317, z_)], XV * -sg, .006, .004)
 
     # площадка под передним сиденьем над колесом: войлок сверху до порога, спереди и сзади до пола (8.jpg)
     xa, xb = sorted((sg * U.COVER_X, sg * IX))
@@ -2257,33 +2361,35 @@ for sg in (1, -1):                                 # стойка борта м�
 for s_ in (-430, 430):
     q = [on_roof(x_, s_, -W0) for x_ in (1500, 2800, 4000, 4080, 4130)]
     bead("clean", [p for p, _ in q], [-n for _, n in q], .036, .008)
-RY = U.ROOF_IN_Y - .09
-for sg in (1, -1):
-    ce = on_roof(2500, 620, -W0)[0].y              # потолок над поручнем
-    pipe("chrome", [(sg * .62, ce + .002, BZ + .17), (sg * .62, RY + .02, BZ + .175), (sg * .62, RY, BZ + .195),
-                       (sg * .62, RY, PZ - .195), (sg * .62, RY + .02, PZ - .175), (sg * .62, ce + .002, PZ - .17)], .0125, 10 if FULL else 8)
-    for z_ in (BZ + .17, PZ - .17):
-        mk.turned("chrome", (sg * .62, ce - .002 if z_ > 0 else ce - .008, z_), -YV, ((-.004, .030), (.004, .030), (.009, .018)), 14 if FULL else 8, 0)
-    for X in BOWS[3:7]:                            # кронштейн под дугой: стойка и хомут
-        z_ = U.game(X, 0)[2]
-        slab("black", (sg * .611, RY, z_ - .012), (sg * .629, ce - .008, z_ + .012), "yY")
-        mk.turned("black", (sg * .62, RY, z_ - .016), FWD, ((0, .018), (.032, .018)), 10 if FULL else 6, .002)
-    for z_ in (-.42, -.95, -1.42, -1.90):          # петли-ремни
-        ribbon("vinyl", [(sg * .62, RY + .016, z_), (sg * .62, RY + .004, z_ - .017), (sg * .62, RY - .06, z_ - .025), (sg * .62, RY - .145, z_ - .055),
-                         (sg * .62, RY - .16, z_ - .045), (sg * .62, RY - .16, z_ + .045), (sg * .62, RY - .145, z_ + .055), (sg * .62, RY - .06, z_ + .025),
-                         (sg * .62, RY + .004, z_ + .017)], XV, .022, .003)
-        pipe("black", [(sg * .62, RY - .160, z_ - .042), (sg * .62, RY - .160, z_ + .042)], .010, 8 if FULL else 6)
+if U.SALON_GEAR:
+    RY = U.ROOF_IN_Y - .09
+    for sg in (1, -1):
+        ce = on_roof(2500, 620, -W0)[0].y              # потолок над поручнем
+        pipe("chrome", [(sg * .62, ce + .002, BZ + .17), (sg * .62, RY + .02, BZ + .175), (sg * .62, RY, BZ + .195),
+                           (sg * .62, RY, PZ - .195), (sg * .62, RY + .02, PZ - .175), (sg * .62, ce + .002, PZ - .17)], .0125, 10 if FULL else 8)
+        for z_ in (BZ + .17, PZ - .17):
+            mk.turned("chrome", (sg * .62, ce - .002 if z_ > 0 else ce - .008, z_), -YV, ((-.004, .030), (.004, .030), (.009, .018)), 14 if FULL else 8, 0)
+        for X in BOWS[3:7]:                            # кронштейн под дугой: стойка и хомут
+            z_ = U.game(X, 0)[2]
+            slab("black", (sg * .611, RY, z_ - .012), (sg * .629, ce - .008, z_ + .012), "yY")
+            mk.turned("black", (sg * .62, RY, z_ - .016), FWD, ((0, .018), (.032, .018)), 10 if FULL else 6, .002)
+        for z_ in (-.42, -.95, -1.42, -1.90):          # петли-ремни
+            ribbon("vinyl", [(sg * .62, RY + .016, z_), (sg * .62, RY + .004, z_ - .017), (sg * .62, RY - .06, z_ - .025), (sg * .62, RY - .145, z_ - .055),
+                             (sg * .62, RY - .16, z_ - .045), (sg * .62, RY - .16, z_ + .045), (sg * .62, RY - .145, z_ + .055), (sg * .62, RY - .06, z_ + .025),
+                             (sg * .62, RY + .004, z_ + .017)], XV, .022, .003)
+            pipe("black", [(sg * .62, RY - .160, z_ - .042), (sg * .62, RY - .160, z_ + .042)], .010, 8 if FULL else 6)
 for z_ in (PZ - .45, -1.55):
     ns = 24 if FULL else 14
     mk.turned("black", (0, 1.945, z_), -YV, ((0, .088), (.010, .086), (.014, .076)), ns, 0)
     mk.turned("lamp", (0, 1.945, z_), -YV, ((.008, .075), (.020, .070), (.031, .050), (.036, .018), (.037, .002)), ns, 0)
     screws("zinc", [(x_, 1.932, z_) for x_ in (-.081, .081)], -YV, .005, .003)
-# поручень у боковой двери — на стойке за проёмом (фото)
-g0, g1 = [on_side(2904, h_, -1, -W0 - .008)[0] for h_ in (1130, 1560)]
-off = Vector((.032, 0, 0))
-pipe("chrome", [g0, g0 + off + YV * .02, g0.lerp(g1, .5) + off, g1 + off - YV * .02, g1], .010, 10 if FULL else 6)
-for q in (g0, g1):
-    mk.turned("chrome", q, XV, ((-.004, .022), (.005, .021), (.008, .014)), 12 if FULL else 8, 0)
+if U.SALON_GEAR:
+    # поручень у боковой двери — на стойке за проёмом (фото)
+    g0, g1 = [on_side(2904, h_, -1, -W0 - .008)[0] for h_ in (1130, 1560)]
+    off = Vector((.032, 0, 0))
+    pipe("chrome", [g0, g0 + off + YV * .02, g0.lerp(g1, .5) + off, g1 + off - YV * .02, g1], .010, 10 if FULL else 6)
+    for q in (g0, g1):
+        mk.turned("chrome", q, XV, ((-.004, .022), (.005, .021), (.008, .014)), 12 if FULL else 8, 0)
 
 # --- Подножка у правой боковой двери: рифлёный лист в нише под полом
 z0, z1 = U.game(DS["x1"], 0)[2], U.game(DS["x0"], 0)[2]
@@ -2298,7 +2404,7 @@ slab("alu", (-IX - .003, FY - .022, z0 + .02), (-IX, FY + .003, z1 - .02), "X") 
 slab("alu", (-IX, FY, z0 + .02), (-IX + .035, FY + .003, z1 - .02), "yx")
 screws("zinc", [(-IX + .020, FY + .003, z0 + .08 + .19 * k) for k in range(5)], YV, .006, .002)
 
-# --- Огнетушитель ОП-2 на скобе и аптечка — на глухих панелях у задних дверей, выше спинок лавок: видны и не мешают
+# --- Огнетушитель ОП-2 на скобе и аптечка (SALON_GEAR) — на глухих панелях у задних дверей, выше спинок лавок: видны и не мешают
 def on_panel(k, sg, X, H, y):
     """Перенести построенное с вершины k (стенка z = PZ, лицом к −z, низ на высоте y) на обивку борта в точку X, H."""
     p, n = on_side(X, H, sg, -(W0 + .008))
@@ -2307,29 +2413,30 @@ def on_panel(k, sg, X, H, y):
     mk.V[k:] = [tuple(p + m @ Vector((q[0], q[1] - y, q[2] - PZ))) for q in mk.V[k:]]
 
 
-k0, ex, ez, ey = len(mk.V), 0, PZ - .058, 1.462
-mk.turned("red", (ex, ey, ez), YV, ((0, .040), (.006, .046), (.225, .046), (.250, .036), (.262, .020), (.272, .016)), 20 if FULL else 12, 0)
-mk.turned("black", (ex, ey + .268, ez), YV, ((0, .019), (.030, .017), (.034, .010)), 10, 0)
-slab("black", (ex - .009, ey + .296, ez - .075), (ex + .009, ey + .304, ez + .020))
-slab("steel", (ex - .008, ey + .318, ez - .070), (ex + .008, ey + .323, ez + .016))
-slab("black", (ex - .007, ey + .298, ez + .008), (ex + .007, ey + .320, ez + .018), "yY")
-mk.turned("chrome", (ex + .016, ey + .283, ez), XV, ((0, .012), (.008, .012), (.010, .009)), 10, 0)       # манометр
-pipe("black", [(ex - .014, ey + .283, ez), (ex - .045, ey + .275, ez - .004), (ex - .060, ey + .235, ez - .008), (ex - .057, ey + .14, ez - .008),
-                  (ex - .056, ey + .10, ez - .008)], .0065, 8 if FULL else 6)
-mk.turned("black", (ex - .056, ey + .105, ez - .008), -YV, ((0, .008), (.012, .010), (.075, .016)), 10, 0)   # раструб
-for dy in (.045, .185):
-    mk.turned("steel", (ex, ey + dy, ez), YV, ((0, .0475), (.018, .0475)), 20 if FULL else 12, 0)
-slab("steel", (ex - .018, ey + .01, PZ - .012), (ex + .018, ey + .225, PZ), "Z")
-slab("steel", (ex - .030, ey - .006, ez - .030), (ex + .030, ey - .001, PZ))
-on_panel(k0, 1, 4020, 1450, ey)
-k0, ax, ay = len(mk.V), 0, 1.50
-mk.soft("vinyl", (ax - .085, ay, PZ - .075), (ax + .085, ay + .19, PZ - .002), .010)
-slab("black", (ax - .0855, ay + .128, PZ - .0755), (ax + .0855, ay + .132, PZ - .004), "Z")                   # разъём крышки
-for a, b in ((.030, .010), (.010, .030)):
-    slab("red", (ax - a, ay + .064 - b, PZ - .0765 - a * .02), (ax + a, ay + .064 + b, PZ - .074), "Z")
-slab("steel", (ax - .016, ay + .108, PZ - .081), (ax + .016, ay + .150, PZ - .074), "Z")                      # замок
-pipe("black", [(ax - .04, ay + .186, PZ - .038), (ax - .035, ay + .208, PZ - .038), (ax + .035, ay + .208, PZ - .038), (ax + .04, ay + .186, PZ - .038)], .005, 6)
-on_panel(k0, -1, 4005, 1530, ay)
+if U.SALON_GEAR:
+    k0, ex, ez, ey = len(mk.V), 0, PZ - .058, 1.462
+    mk.turned("red", (ex, ey, ez), YV, ((0, .040), (.006, .046), (.225, .046), (.250, .036), (.262, .020), (.272, .016)), 20 if FULL else 12, 0)
+    mk.turned("black", (ex, ey + .268, ez), YV, ((0, .019), (.030, .017), (.034, .010)), 10, 0)
+    slab("black", (ex - .009, ey + .296, ez - .075), (ex + .009, ey + .304, ez + .020))
+    slab("steel", (ex - .008, ey + .318, ez - .070), (ex + .008, ey + .323, ez + .016))
+    slab("black", (ex - .007, ey + .298, ez + .008), (ex + .007, ey + .320, ez + .018), "yY")
+    mk.turned("chrome", (ex + .016, ey + .283, ez), XV, ((0, .012), (.008, .012), (.010, .009)), 10, 0)       # манометр
+    pipe("black", [(ex - .014, ey + .283, ez), (ex - .045, ey + .275, ez - .004), (ex - .060, ey + .235, ez - .008), (ex - .057, ey + .14, ez - .008),
+                      (ex - .056, ey + .10, ez - .008)], .0065, 8 if FULL else 6)
+    mk.turned("black", (ex - .056, ey + .105, ez - .008), -YV, ((0, .008), (.012, .010), (.075, .016)), 10, 0)   # раструб
+    for dy in (.045, .185):
+        mk.turned("steel", (ex, ey + dy, ez), YV, ((0, .0475), (.018, .0475)), 20 if FULL else 12, 0)
+    slab("steel", (ex - .018, ey + .01, PZ - .012), (ex + .018, ey + .225, PZ), "Z")
+    slab("steel", (ex - .030, ey - .006, ez - .030), (ex + .030, ey - .001, PZ))
+    on_panel(k0, 1, 4020, 1450, ey)
+    k0, ax, ay = len(mk.V), 0, 1.50
+    mk.soft("vinyl", (ax - .085, ay, PZ - .075), (ax + .085, ay + .19, PZ - .002), .010)
+    slab("black", (ax - .0855, ay + .128, PZ - .0755), (ax + .0855, ay + .132, PZ - .004), "Z")                   # разъём крышки
+    for a, b in ((.030, .010), (.010, .030)):
+        slab("red", (ax - a, ay + .064 - b, PZ - .0765 - a * .02), (ax + a, ay + .064 + b, PZ - .074), "Z")
+    slab("steel", (ax - .016, ay + .108, PZ - .081), (ax + .016, ay + .150, PZ - .074), "Z")                      # замок
+    pipe("black", [(ax - .04, ay + .186, PZ - .038), (ax - .035, ay + .208, PZ - .038), (ax + .035, ay + .208, PZ - .038), (ax + .04, ay + .186, PZ - .038)], .005, 6)
+    on_panel(k0, -1, 4005, 1530, ay)
 
 # --- За сиденьем водителя (13.jpg): поддон аккумулятора с кабелями, блок управления и катушка ремня на обивке борта
 bx_, by_, bz_ = U.BATTERY
@@ -2343,7 +2450,7 @@ pipe("black", [(bx_ + .100, by_ + .093, bz_ + .045), (bx_ + .104, by_ + .105, bz
 mk.soft("black", (bx_ - .122, by_ + .080, bz_ + .034), (bx_ - .080, by_ + .104, bz_ + .078), .006)               # вторая под чёрным колпаком
 pipe("black", [(bx_ - .108, by_ + .094, bz_ + .040), (bx_ - .124, by_ + .098, bz_ + .030), (bx_ - .138, by_ + .080, bz_ + .034), (bx_ - .142, by_ - .02, bz_ + .060),
                (bx_ - .140, FY + .012, bz_ + .070), (bx_ - .136, FY + .012, bz_ - .060), (bx_ - .100, FY + .012, bz_ - .125), (bx_ + .06, FY + .012, bz_ - .135),
-               (bx_ + .122, FY + .012, bz_ - .17), (bx_ + .124, FY + .012, .02), (bx_ + .124, FY + .012, -.40)], .0105, nc)   # толстый кабель по полу вдоль борта
+               (bx_ + .122, FY + .012, bz_ - .17), (bx_ + .124, FY + .012, .02), (bx_ + .124, FY + .012, -.38), (bx_ + .124, FY + .004, -.40), (bx_ + .124, FY - .012, -.405)], .0105, nc)   # толстый кабель по полу вдоль борта, конец уходит в пол
 
 
 def on_wall(X, H):
@@ -2504,6 +2611,7 @@ for sg in (1, -1):                                 # борта отсека п�
                         for i, z_ in enumerate((za, za + .008, zb - .008, zb))], XV * -sg)
         screws("zinc", [(sg * (ins - .005), y_, z_) for y_ in (.68, .80) for z_ in (za + .04, zb - .04)], XV * -sg, .012, .0015)
 parts["Body"].append(mk.done("Interior", label="BODY", fix=False))
+panel_normals(parts["Body"][-1])
 
 
 def drop_hidden():
@@ -2525,9 +2633,83 @@ def drop_hidden():
 
 drop_hidden()
 
+# --- Горловины баков (фото: 3741 2014 года и кожух 0451-10-5107262): свод-полуворонка в цвет кузова, полка с резиновым кольцом, из него
+# вверх выходит горловина с пробкой. Ниша глубже стенки с обивкой, поэтому в салоне её закрывает кожух с отбортовкой
 
-PANEL_N = {}                     # точка обивки двери (оси игры, до миллиметра) → её нормаль по форме двери
-at_mm = lambda q: tuple(round(c, 3) for c in q)
+
+def spaced(pts, d):
+    """Выпуклый контур против часовой, раздвинутый на d мм наружу; острые углы остаются острыми."""
+    q, out = [Vector(p) for p in pts], []
+    for i, p in enumerate(q):
+        a, b = (p - q[i - 1]).normalized(), (q[(i + 1) % len(q)] - p).normalized()
+        na, nb = Vector((a.y, -a.x)), Vector((b.y, -b.x))
+        out.append(p + (na + nb) * d / (1 + na.dot(nb)))
+    return out
+
+
+def fuel_neck(sg):
+    fu, side = U.FUEL, XV * sg
+    x_ = fu["left"] if sg > 0 else fu["right"]
+    skin_ = lambda X, H, d=0.0: on_side(X, H, sg)[0] - side * d / 1000         # точка на d мм вглубь от краски, по горизонтали
+    edge = fuel_outline(sg)
+    # свод: ряды сверху вниз через точки проёма, поэтому кромка у них общая
+    nc, lows = (24, 8) if FULL else (12, 3)
+    hs = [edge[k][1] for k in range(FUEL_ARC // 2, -1, -1)]
+    hs += [hs[-1] + (fu["h0"] - hs[-1]) * k / lows for k in range(1, lows + 1)]
+    us = [-math.copysign(abs(math.cos(math.pi * k / nc)) ** (2 / 2.2), math.cos(math.pi * k / nc)) if k != nc / 2 else 0.0 for k in range(nc + 1)]
+    vault = [[skin_(x_ + u * fuel_half(h), h, fuel_deep(h, u)) for u in us] for h in hs]
+    grid("bay", vault, side)
+    rim_ = [[on_side(*q, sg, o / 1000)[0] for q in spaced(edge, e)] for e, o in ((3.4, -.25), (1.3, .5), (.1, .6), (-.3, -.8))]      # кромка: тонкий ровный рант
+    grid("paint", rim_, side, True)
+    c = skin_(x_, fu["h0"], fu["neck"])
+    nt = 40 if FULL else 20
+    ring_ = lambda o, a, d, r, n=nt: [Vector(q) for q in mk.circle(o + a * d, a, r, n)]
+    poly("bay", [vault[-1], ring_(c, YV, 0, .038)], YV)                        # полка
+    grid("seal", [ring_(c, YV, d, r) for d, r in (((-.001, .0440), (.0022, .0437), (.0034, .0420), (.0036, .036), (.0026, .0325), (-.004, .0300), (-.012, .0210)) if FULL
+                                                   else ((-.001, .0440), (.0030, .0427), (.0030, .0325), (-.012, .0210)))], YV, True)
+    a = (YV + side * math.tan(math.radians(8))).normalized()                    # пробка чуть наклонена наружу
+    mk.loft("seal", [ring_(c, a, d, r) for d, r in (((-.011, .0247), (.004, .0247), (.005, .0260), (.0065, .0260), (.0075, .0247), (.0095, .0247), (.0105, .0260), (.012, .0260), (.013, .0247), (.018, .0247))
+                                                    if FULL else ((-.011, .0252), (.018, .0252)))], bevel=0)
+    # пробка: волнистый край и широкое ребро-ручка
+    f_ = (FWD * -sg).lerp(side, .42)                                              # ребро — наискось, ближним концом вправо от смотрящего, как на фото
+    f_ = (f_ - a * f_.dot(a)).normalized()
+    t_ = a.cross(f_)
+    n, lobes = (108, 18) if FULL else (28, 14)
+    rows = []
+    for d, r, w in ((.0150, .0270, 0), (.0155, .0297, .5), (.0177, .0310, 1), (.0320, .0310, 1), (.0347, .0299, .6), (.0363, .0270, .1)) if FULL \
+            else ((.0150, .0288, 0), (.0172, .0312, 1), (.0325, .0312, 1), (.0363, .0270, 0)):
+        rows.append([c + a * d + (f_ * math.cos(q) + t_ * math.sin(q)) * (r - w * .0008 * (1 - math.cos(q * lobes)))
+                     for q in (2 * math.pi * k / n for k in range(n))])
+    mk.loft("plastic", rows, bevel=0)
+    rows, m = [], 6 if FULL else 2
+    for d, e in ((.0320, 0), (.0490, .0006), (.0513, .0016), (.0523, .0036)) if FULL else ((.0320, 0), (.0500, .0008), (.0523, .0032)):
+        r, loop_ = .0304 - e, []
+        for s_ in (1, -1):
+            loop_ += [(s_ * math.sqrt(r * r - w * w), s_ * w) for w in ((.0110 - e) * (2 * k / m - 1) for k in range(m + 1))]
+            loop_ += [(s_ * -k, s_ * (.0095 - e)) for k in ((-.012, 0, .012) if FULL else (0,))]      # посередине ребро чуть уже
+        rows.append([c + a * d + f_ * u + t_ * v for u, v in loop_])
+    mk.loft("plastic", rows, bevel=0)
+    # кожух в салоне: свод с припуском на лист, снизу крышка, вокруг отбортовка
+    g, h0 = 2.5, fu["h0"]
+    cont = fuel_level(sg, TRIM, g)
+    k_ = len(cont) // 2                                                           # вершина; ряды — пары точек контура
+    nk = 14 if FULL else 8
+    rows = []
+    for (xa, h), (xb, _) in zip(cont[k_ - 1::-1], cont[k_ + 1:]):
+        hh = max(h, h0)
+        lim = min(.999, (xa - x_) / fuel_half(hh, g))
+        rows.append([skin_(x_ + u * fuel_half(hh, g), hh, fuel_deep(hh, u, g)) + YV * (h - hh) / 1000 for u in (-lim * math.cos(math.pi * k / nk) for k in range(nk + 1))])
+    grid("clean", [[skin_(x_, cont[k_][1], TRIM)] * (nk + 1)] + rows, -side)
+    poly("clean", [rows[-1]], -YV)
+    flange = [[trim_at(sg, *q, o) for q in spaced(cont, e)] for e, o in (((-2, 1.6), (11, 1.6), (12.5, 1.0), (13, -.5)) if FULL else ((-2, 1.6), (12, 1.6), (13, -.5)))]
+    grid("clean", flange, -side, True)
+    mid = spaced(cont, 6.5)
+    screws("zinc", [trim_at(sg, *mid[i], 1.6) for i in (0, k_ // 2, k_, len(cont) - 1 - k_ // 2, len(cont) - 1)], -side, .0045, .002)
+
+
+for sg in (1, -1):
+    fuel_neck(sg)
+parts["Body"].append(mk.done("Filler", label="BODY", fix=False))
 
 
 def door_panel(group, at, cols, mat="panel"):
@@ -2565,18 +2747,9 @@ def on_door(at, u, h, r=25):
 
 
 def close_card(group):
-    """Собрать обивку с фурнитурой. Нормали обивки — по форме двери: по граням на частых столбцах была видна полоса смены тона."""
+    """Собрать обивку с фурнитурой."""
     parts[group].append(mk.done("Card", label="BODY", fix=False))
-    me = parts[group][-1].data
-    new = [c.vector.copy() for c in me.corner_normals]
-    for p in me.polygons:
-        if me.materials[p.material_index] == MATS["panel"]:
-            for l in p.loop_indices:
-                x, y, z = me.vertices[me.loops[l].vertex_index].co
-                n = PANEL_N.get(at_mm((x, z, -y)))
-                if n and Vector((n.x, -n.z, n.y)).dot(p.normal) > .8:      # завёрнутый край остаётся гранёным
-                    new[l] = Vector((n.x, -n.z, n.y))
-    me.normals_split_custom_set(new)
+    panel_normals(parts[group][-1])
     fit.keep_uv(parts[group][-1])
 
 
@@ -3835,6 +4008,7 @@ for name, (o, pv) in chassis.items():                           # ходовая
 TEX = os.path.join(ROOT, "tools", "textures")
 LOOK = {
     "paint": ((.064, .066, .029), .0, .30, .0, .0, (.064, .066, .029), "fabric_leather_02", 1.0),      # краска снаружи: чистая глянцевая тёмная оливка (фото 14–17)
+    "bay": ((.071, .073, .032), .0, .60, .0, .0, (.071, .073, .032), "fabric_leather_02", 1.0),        # та же краска в нише горловины (full): без лака — в нём отражалось бы небо, чуть светлее — свет от стенок свода
     "black": ((.018, .018, .019), .05, .60, .05, .7, (.06, .06, .06), "fabric_leather_02", 2.0),
     "chrome": ((.45, .45, .44), .9, .25, .05, .4, (.30, .30, .30), "rusty_metal_sheet", .5),
     "rubber": ((.013, .013, .013), .0, .55, .0, .25, (.030, .030, .030), "fabric_leather_02", 2.0),
@@ -3852,7 +4026,7 @@ LOOK = {
     "label": ((.60, .60, .57), .0, .55, .0, .0, (.60, .60, .57), "fabric_leather_02", 1.0),
 }
 NEAT = ("bright", "label")   # ровный цвет без рисунка образца
-SOLID = {"paint": "BodyCoat", "clean": "BodyPaint", "panel": "BodyPanel"}      # краска и винил не запекаются: сжатие текстур и шум дают на гладком пятна
+SOLID = {"paint": "BodyCoat", "bay": "BodyBay", "clean": "BodyPaint", "panel": "BodyPanel"}      # краска и винил не запекаются: сжатие текстур и шум дают на гладком пятна
 GLOW = {"paint": 0, "clean": .30, "panel": .10}  # в potato отражённого света нет: без слабого свечения потолок изнутри чёрный
 GLOSS = ("bright",)                  # в potato карты блеска нет: отдельный материал с той же картинкой
 LOW = {k: LOOK["frame"] for k in ("steel", "zinc", "chrome", "black")}      # ходовая: то же железо и крепёж, но в чёрной краске
@@ -4182,6 +4356,12 @@ def bake(name, objs, size, importance=None, look={}):
     if name == "Body":
         print("BAKE чёрная навеска и резина: %.0f точек на метр" % dens)
     felt_uv(objs)
+    for o in objs if not FULL else ():              # potato: в нише горловины та же краска, что снаружи, — на вызов отрисовки меньше
+        ms = o.data.materials
+        if MATS["bay"].name in ms:
+            for p in o.data.polygons:
+                if ms[p.material_index] == MATS["bay"]:
+                    p.material_index = ms.find(MATS["paint"].name)
 
 
 def flat(objs):
@@ -4197,7 +4377,12 @@ def flat(objs):
 if os.environ.get("NOBAKE"):
     flat(final)
 else:
+    shocks = [o for n, (o, _) in chassis.items() if n.startswith("Shock")]      # здесь они в осях физики, выше места: верх торчит в пол и даёт пятно
+    for o in shocks:
+        o.hide_render = True
     bake("Body", list(final.values()), SIZE)
+    for o in shocks:
+        o.hide_render = False
     bake("Chassis", [o for o, _ in chassis.values() if o.name != "Wheel"], SIZE // 2, {"Hub_FL": 1.2, "Hub_FR": 1.2}, LOW)       # у колеса свои материалы
 if not os.environ.get("NOBAKE"):
     felt_material(MATS["felt"])
@@ -4242,7 +4427,7 @@ if not os.environ.get("NOBAKE"):
         t.links.new(b.outputs[0], t.nodes.new("ShaderNodeOutputMaterial").inputs[0])
         b.inputs["Base Color"].default_value = (*col, 1)
         b.inputs["Roughness"].default_value = rough
-        if not FULL:
+        if k in GLOW and not FULL:
             b.inputs["Emission Color"].default_value = (*col, 1)
             b.inputs["Emission Strength"].default_value = GLOW[k]
 for m in list(bpy.data.materials):

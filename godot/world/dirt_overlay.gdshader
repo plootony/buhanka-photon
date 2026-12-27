@@ -38,10 +38,12 @@ void fragment() {
 		// к углам кузова уже
 		bool deep = abs(local.x) < cab_half - max(0.0, abs(local.z) - 1.78) * 0.42 && local.z > -1.95 && local.z < 2.0 && local.y < 2.1;
 		bool inward = local.y > 0.74 && abs(local.x) < 1.03 && abs(local.z) < 2.3 && dot(facing.xz, local.xz) < 0.0;
-		if ((room && deep) || inward) amount = -1.0;
+		// Ниша горловины бака (FUEL в tools/uaz452.py) глубже стенки, но снаружи: её свод и полка повёрнуты к точке перед проёмом, а кожух в салоне — от неё
+		vec3 mouth = vec3(sign(local.x) * 1.02, 0.86, local.x < 0.0 ? -0.025 : -0.508) - local;
+		bool neck = abs(mouth.z) < 0.072 && abs(mouth.x) < 0.16 && mouth.y > -0.085 && mouth.y < 0.102 && (abs(local.x) > 0.895 || dot(facing, mouth) > 0.0);
 		bool floor_top = abs(local.x) < 0.95 && local.z > -2.02 && local.z < 2.03 && local.y > 0.6 && facing.y > 0.3;
 		bool firewall = abs(local.x) < 0.9 && local.z < -1.7 && local.y > 0.6 && facing.z > 0.3;
-		if (floor_top || firewall) amount = -1.0;
+		if (!neck && ((room && deep) || inward || floor_top || firewall)) amount = -1.0;
 	}
 	// Дальше шум не нужен там, где грязи не выйдет и при самом большом его значении, 1: салон, верх, края пятен
 	if (amount <= -0.12) discard;

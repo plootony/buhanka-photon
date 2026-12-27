@@ -17,7 +17,7 @@ const CONFIGS := {
 	],
 	"res://vehicle/bukhanka_sync.tres": [
 		["net_vid", NONE, 0], ["net_steer", NONE, 0], ["net_throttle", NONE, 0], ["net_brake", NONE, 0],
-		["net_seats", NONE, 8], ["net_doors", NONE, 0], ["net_parts", NONE, 0], ["net_tires", NONE, 0],
+		["net_seats", NONE, 4], ["net_doors", NONE, 0], ["net_parts", NONE, 0], ["net_tires", NONE, 0],
 		["net_travel", NONE, 0], ["net_omega", NONE, 0], ["net_drive", NONE, 0], ["net_dirt", NONE, 0],
 		["net_engine", NONE, 0], ["net_pour", NONE, 0], ["net_wear", NONE, 0], ["net_extra", NONE, 0],
 	],

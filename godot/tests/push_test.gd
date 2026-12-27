@@ -133,7 +133,7 @@ func _place(at := FAR, turn := 0.0, driver := true) -> void:
 	bus.engine_on = false
 	bus.gear = 0
 	bus.override_input = Vector3(0, 0, 1)
-	bus.net_seats = [7 if driver else 0, 0, 0, 0, 0, 0, 0, 0] as Array[int]
+	bus.net_seats = [7 if driver else 0, 0, 0, 0] as Array[int]
 	bus.place(Transform3D(Basis(Vector3.UP, turn), at + Vector3.UP * 0.12))
 	await _ticks(150)
 	if driver:
@@ -464,7 +464,7 @@ func _roll() -> void:
 
 ## Настоящий водитель: ЛКМ удерживать.
 func _live_roll() -> void:
-	bus.net_seats = [0, 0, 0, 0, 0, 0, 0, 0] as Array[int]
+	bus.net_seats = [0, 0, 0, 0] as Array[int]
 	await _place(FAR, 0.0, false)
 	bus.override_input = Vector3.ZERO
 	me.request_seat(bus, 0)

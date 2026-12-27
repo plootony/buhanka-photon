@@ -118,9 +118,9 @@ func get_actions(player: Node, it: Interactable) -> Array:
 	return out
 
 
-## На какой высоте деталь стоит на полу салона.
-func rest_height(bus: Bukhanka) -> float:
-	return bus.FLOOR_Y - _light_mesh.get_aabb().position.y
+## По лёгкой модели: рамка не зависит от качества графики.
+func rest_box() -> AABB:
+	return _light_mesh.get_aabb()
 
 
 ## Большую деталь держим перед собой ниже взгляда, чтобы она не закрывала экран.
