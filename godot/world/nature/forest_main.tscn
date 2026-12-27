@@ -137,6 +137,14 @@ placeholder_text = "Ник"
 [node name="Bot" type="CheckBox" parent="HUD/Menu"]
 text = "Автотест езды (бот)"
 
+[node name="Look" type="HBoxContainer" parent="HUD/Menu"]
+
+[node name="Label" type="Label" parent="HUD/Menu/Look"]
+text = "Состояние машины:"
+
+[node name="Pick" type="OptionButton" parent="HUD/Menu/Look"]
+size_flags_horizontal = 3
+
 [node name="Graphics" type="Button" parent="HUD/Menu"]
 text = "Графика"
 
