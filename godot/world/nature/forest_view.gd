@@ -3,16 +3,29 @@ extends Node3D
 ## Всё, что в лесу видно, кроме неба: меш земли кусками, растения пачками. На физику не влияет.
 ## Числа, которыми отличаются potato и ultra, собраны в SEE.
 
-## Докуда видно: ground — подробная земля, small — кусты, пни, камни, tree — деревья, м.
+## Докуда что видно, м. ground — подробная земля. Деревья: до near подробная модель, до thin простая, до model самая простая,
+## до tree картинка. Кусты, пни, камни: до low подробная модель, до small простая. grass — трава, tuft — шаг пучков.
+## shadow и shadow_low — докуда бросают тень деревья и мелочь. Смена идёт точками на полосе от x до y.
 const SEE := {
-	false: {ground = 55.0, small = 45.0, tree = 160.0},
-	true: {ground = 80.0, small = 80.0, tree = 260.0},
+	false: {ground = 55.0, near = Vector2(9, 12), thin = Vector2(20, 24), model = Vector2(32, 38), tree = Vector2(140, 160),
+		low = Vector2(-2, -1), small = Vector2(38, 45), grass = 22.0, tuft = 0.65, shadow = 0.0, shadow_low = 0.0},
+	true: {ground = 80.0, near = Vector2(18, 22), thin = Vector2(35, 40), model = Vector2(54, 62), tree = Vector2(230, 260),
+		low = Vector2(12, 15), small = Vector2(62, 70), grass = 40.0, tuft = 0.62, shadow = 45.0, shadow_low = 25.0},
 }
+const STEP := 1.5 ## Через столько метров пути камеры перебираем растения вокруг неё
+const FAR_TILE := 50.0 ## Участок дальних картинок: в нём четыре участка расстановки
 const MAP := 320 ## Карта подстилки: точек на сторону, 1 м на точку
 const SKIRT := 0.6 ## Юбка по краю куска прячет щели между подробной и грубой землёй
 
 var ground: ForestGround
 var _see: Dictionary
+var _pools: Array[Dictionary] = []
+var _mats: Array[ShaderMaterial] = []
+var _grass_mat: ShaderMaterial
+var _land_mat: ShaderMaterial
+var _rows := {} ## Участок -> [[x, z, вид-вариант, 20 чисел для пачки], ...]
+var _eye := Vector3.INF
+var _look := Vector2.ZERO
 
 
 func _ready() -> void:
@@ -23,8 +36,12 @@ func _ready() -> void:
 	mat.set_shader_parameter("map_size", float(MAP))
 	if Gfx.ultra:
 		mat.set_shader_parameter("gain", 0.95)
+	_land_mat = mat
 	_build_land(mat)
 	_build_plants()
+	_build_far()
+	_build_grass()
+	process_priority = 1000  # после всех, кто двигает камеру
 
 
 # --- земля ----------------------------------------------------------------
@@ -132,34 +149,242 @@ func _floor_map() -> ImageTexture:
 
 
 # --- растения -------------------------------------------------------------
+# Вблизи — пачки, которые набираются из деревьев вокруг камеры: пачка на модель. Участками вблизи нельзя: у каждого из них
+# считались бы вершины и тех деревьев, что в этой подробности не видны. Вдали — картинки участками, там вершин почти нет.
 
 func _build_plants() -> void:
-	var stub := StandardMaterial3D.new()
-	stub.vertex_color_use_as_albedo = true
-	stub.roughness = 0.95
 	for tile: Vector2i in ground.layout.tiles:
-		var packs := {}
+		var rows := []
 		for item: ForestLayout.Item in ground.layout.tiles[tile]:
-			var key := Vector2i(item.kind, item.variant)
-			if not packs.has(key):
-				packs[key] = []
-			packs[key].append(item)
-		var center := Vector3((tile.x + 0.5) * ForestLayout.TILE, 0, (tile.y + 0.5) * ForestLayout.TILE)
-		for key: Vector2i in packs:
-			var pack: Array = packs[key]
-			var mm := MultiMesh.new()
-			mm.transform_format = MultiMesh.TRANSFORM_3D
-			mm.use_colors = true
-			mm.mesh = ForestPlants.mesh(key.x, key.y)
-			mm.instance_count = pack.size()
-			for i in pack.size():
-				var item: ForestLayout.Item = pack[i]
-				mm.set_instance_transform(i, item.at.translated(-center))
-				mm.set_instance_color(i, Color.WHITE * lerpf(0.8, 1.15, item.tint))
-			var node := MultiMeshInstance3D.new()
-			node.multimesh = mm
-			node.position = center
-			node.visibility_range_end = _see.tree if ForestPlants.is_tree(key.x) else _see.small
-			if not ForestPlants.ready_made():
-				node.material_override = stub
-			add_child(node)
+			var t := item.at
+			var b := t.basis
+			var o := t.origin
+			var tall: float = ForestPlants.SIZES[item.kind][item.variant].h if ForestPlants.is_tree(item.kind) else 1.0
+			rows.append([o.x, o.z, Vector2i(item.kind, item.variant), PackedFloat32Array([
+				b.x.x, b.y.x, b.z.x, o.x, b.x.y, b.y.y, b.z.y, o.y, b.x.z, b.y.z, b.z.z, o.z,
+				1.0, 1.0, 1.0, 1.0,  # без цвета пачки Compatibility умножает цвет вершины на ноль
+				item.tint, fposmod(o.x * 0.37 + o.z * 0.73, 1.0), tall / 32.0, 0.0])])
+		_rows[tile] = rows
+	var trees := ForestPlants.trees()
+	var small: Array[Vector2i] = []
+	for kind: ForestPlants.Kind in ForestPlants.SIZES:
+		if not ForestPlants.is_tree(kind):
+			for i: int in ForestPlants.SIZES[kind].size():
+				small.append(Vector2i(kind, i))
+	var none := Vector2(-2, -1)
+	_add_pools(trees, 0, none, _see.near)
+	_add_pools(trees, 1, _see.near, _see.thin)
+	_add_pools(trees, 2, _see.thin, _see.model)
+	if _see.low.y > 0.0:
+		_add_pools(small, 0, none, _see.low)
+	_add_pools(small, 1, _see.low, _see.small)
+	if _see.shadow > 0.0:
+		_add_pools(trees, 2, none, Vector2(_see.shadow - 1.0, _see.shadow), true)
+		_add_pools(small, 1, none, Vector2(_see.shadow_low - 1.0, _see.shadow_low), true)
+
+
+## Пачки для списка моделей: появляются на полосе come, исчезают на полосе gone.
+func _add_pools(list: Array[Vector2i], level: int, come: Vector2, gone: Vector2, shadow := false) -> void:
+	var mat := ForestPlants.material()
+	mat.set_shader_parameter("show", Vector4(come.x, come.y, gone.x, gone.y))
+	_mats.append(mat)
+	var packs := {}
+	for key in list:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.use_custom_data = true
+		mm.mesh = ForestPlants.mesh(key.x, key.y, level)
+		mm.instance_count = 16
+		mm.visible_instance_count = 0
+		var node := MultiMeshInstance3D.new()
+		node.multimesh = mm
+		node.material_override = mat
+		# Тень бросают отдельные невидимые пачки из простых моделей: слоёв тени четыре, и подробные обошлись бы вчетверо
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(node)
+		packs[key] = node
+	_pools.append({from = come.x, to = gone.y, packs = packs, shadow = shadow})
+
+
+## Погода: wet — мокро, snow — снег, от 0 до 1. Действует на землю и все растения сразу.
+func weather(wet: float, snow: float) -> void:
+	for mat in _mats + [_land_mat]:
+		mat.set_shader_parameter("wet", wet)
+		mat.set_shader_parameter("snow", snow)
+
+
+func _process(_dt: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var at := cam.global_position
+	var ahead := -cam.global_basis.z
+	var look := Vector2(ahead.x, ahead.z).normalized()
+	for mat in _mats:
+		mat.set_shader_parameter("eye", at)
+	_grass_mat.set_shader_parameter("ahead", Vector2(at.x, at.z) + look * float(_see.grass) * 0.55)
+	if Vector2(at.x - _eye.x, at.z - _eye.z).length() > STEP or look.dot(_look) < 0.97:
+		_eye = at
+		_look = look
+		_gather()
+
+
+## Набрать пачки заново: кто рядом и не за спиной.
+func _gather() -> void:
+	var widest := 0.0
+	for pool in _pools:
+		widest = maxf(widest, pool.to)
+	widest += STEP + 1.0
+	var data: Array[Dictionary] = []
+	for pool in _pools:
+		data.append({})
+	var a := Vector2i(floori((_eye.x - widest) / ForestLayout.TILE), floori((_eye.z - widest) / ForestLayout.TILE))
+	var b := Vector2i(floori((_eye.x + widest) / ForestLayout.TILE), floori((_eye.z + widest) / ForestLayout.TILE))
+	for tz in range(a.y, b.y + 1):
+		for tx in range(a.x, b.x + 1):
+			for row: Array in _rows.get(Vector2i(tx, tz), []):
+				var dx: float = row[0] - _eye.x
+				var dz: float = row[1] - _eye.z
+				var far := sqrt(dx * dx + dz * dz)
+				if far > widest:
+					continue
+				# За спиной не рисуем. В ultra оставляем: их видно в лаке кузова
+				var behind := not Gfx.ultra and far > 9.0 and dx * _look.x + dz * _look.y < far * 0.2
+				for k in _pools.size():
+					var pool := _pools[k]
+					if far < pool.from - STEP - 0.5 or far > pool.to + STEP + 0.5 or behind or not pool.packs.has(row[2]):
+						continue
+					if not data[k].has(row[2]):
+						data[k][row[2]] = PackedFloat32Array()
+					data[k][row[2]].append_array(row[3])
+	for k in _pools.size():
+		var r: float = _pools[k].to + 8.0
+		var box := AABB(Vector3(_eye.x - r, -12.0, _eye.z - r), Vector3(r * 2.0, 50.0, r * 2.0))
+		for key: Vector2i in _pools[k].packs:
+			var node: MultiMeshInstance3D = _pools[k].packs[key]
+			var mm := node.multimesh
+			var buffer: PackedFloat32Array = data[k].get(key, PackedFloat32Array())
+			var n := buffer.size() / 20
+			node.visible = n > 0
+			if n == 0:
+				continue
+			if n > mm.instance_count:
+				mm.instance_count = nearest_po2(n)
+			buffer.resize(mm.instance_count * 20)
+			mm.buffer = buffer
+			mm.visible_instance_count = n
+			node.custom_aabb = box
+
+
+func _build_far() -> void:
+	var pack: Resource = load(ForestPlants.MODELS + ("far_ultra.res" if Gfx.ultra else "far_potato.res"))
+	var sizes: PackedFloat32Array = pack.get_meta(&"sizes")
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://world/nature/forest_far.gdshader")
+	mat.set_shader_parameter("far_map", ImageTexture.create_from_image(pack.get_meta(&"image")))
+	mat.set_shader_parameter("cells", Vector2(sizes.size(), ForestPlants.SIDES))
+	mat.set_shader_parameter("sink", ForestPlants.SINK)
+	mat.set_shader_parameter("show", Vector4(_see.model.x, _see.model.y, _see.tree.x, _see.tree.y))
+	if Gfx.ultra:
+		mat.set_shader_parameter("gain", 1.25)
+	_mats.append(mat)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(-6, -1, -6), Vector3(6, -1, 6), Vector3(6, 26, 6), Vector3(-6, 26, -6)])
+	arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)])
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, 3])
+	var quad := ArrayMesh.new()
+	quad.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	quad.surface_set_material(0, mat)
+	var trees := ForestPlants.trees()
+	var parts := {}
+	for tile: Vector2i in _rows:
+		for row: Array in _rows[tile]:
+			var column := trees.find(row[2])
+			if column < 0:
+				continue
+			var one: PackedFloat32Array = row[3].duplicate()
+			one[17] = float(column) / sizes.size()
+			one[18] = sizes[column] / 64.0
+			var part := Vector2i(floori(row[0] / FAR_TILE), floori(row[1] / FAR_TILE))
+			if not parts.has(part):
+				parts[part] = PackedFloat32Array()
+			parts[part].append_array(one)
+	for part: Vector2i in parts:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.use_custom_data = true
+		mm.mesh = quad
+		mm.instance_count = parts[part].size() / 20
+		mm.buffer = parts[part]
+		var node := MultiMeshInstance3D.new()
+		node.multimesh = mm
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.visibility_range_end = _see.tree.y + FAR_TILE
+		add_child(node)
+
+
+# --- трава ----------------------------------------------------------------
+
+func _build_grass() -> void:
+	_grass_mat = ShaderMaterial.new()
+	_grass_mat.shader = preload("res://world/nature/forest_grass.gdshader")
+	var side: float = _see.grass * 1.6
+	_grass_mat.set_shader_parameter("land_map", _land_map())
+	_grass_mat.set_shader_parameter("land_size", ProvingGround.N * ProvingGround.CELL)
+	_grass_mat.set_shader_parameter("side", side)
+	_grass_mat.set_shader_parameter("reach", _see.grass)
+	if Gfx.ultra:
+		_grass_mat.set_shader_parameter("gain", 1.0)
+	_mats.append(_grass_mat)
+	var n := roundi(side / _see.tuft)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var rows: Array[PackedVector3Array] = [[], [], []]
+	for j in n:
+		for i in n:
+			rows[rng.randi() % 3].append(Vector3(i + rng.randf(), 0, j + rng.randf()) * _see.tuft)
+	for k in 3:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = ForestPlants.grass(k)
+		mm.instance_count = rows[k].size()
+		for i in rows[k].size():
+			mm.set_instance_transform(i, Transform3D(Basis(), rows[k][i]))
+			mm.set_instance_color(i, Color.WHITE)
+		var node := MultiMeshInstance3D.new()
+		node.multimesh = mm
+		node.material_override = _grass_mat
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.custom_aabb = AABB(Vector3(-200, -20, -200), Vector3(400, 60, 400))
+		add_child(node)
+
+
+## Для травы: R высота земли, G густота. На дороге, на площадке и в грязи травы нет.
+func _land_map() -> ImageTexture:
+	const N := ProvingGround.N
+	var rows: Array[PackedFloat32Array] = []
+	rows.resize(N)
+	var task := WorkerThreadPool.add_group_task(func(j: int) -> void:
+		var row := PackedFloat32Array()
+		row.resize(N * 2)
+		var z := j * ProvingGround.CELL - ProvingGround.HALF
+		for i in N:
+			var x := i * ProvingGround.CELL - ProvingGround.HALF
+			row[i * 2] = ground.height(x, z)
+			var d := absf(ground.road.nearest(x, z).x)
+			var free := smoothstep(1.5, 2.3, d) * (1.0 - smoothstep(0.1, 0.5, ground.clearing(x, z))) * (0.0 if ground.mud_depth(x, z) > 0.0 else 1.0)
+			var verge := 0.55 * (1.0 - smoothstep(4.0, 9.0, d))
+			row[i * 2 + 1] = free * clampf(1.0 - ground.layout.density(x, z) * 0.9 + verge, 0.05, 1.0)
+		rows[j] = row, N)
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	var data := PackedFloat32Array()
+	for row in rows:
+		data.append_array(row)
+	var img := Image.create_from_data(N, N, false, Image.FORMAT_RGF, data.to_byte_array())
+	img.convert(Image.FORMAT_RGH)
+	return ImageTexture.create_from_image(img)

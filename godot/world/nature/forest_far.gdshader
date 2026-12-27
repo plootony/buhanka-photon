@@ -1,0 +1,60 @@
+shader_type spatial;
+render_mode world_vertex_coords, cull_disabled, shadows_disabled;
+// Дальние деревья: плоская картинка, повёрнутая к камере. Столбец картинки — дерево, ряд — с какой стороны смотрим.
+// Пачка: INSTANCE_CUSTOM.r — оттенок, g — столбец / 8, b — сторона картинки в метрах / 64.
+uniform sampler2D far_map : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform vec2 cells = vec2(8.0, 4.0);
+uniform float sink = 0.35;
+uniform float gain = 1.6;
+uniform vec3 eye;
+uniform vec4 show = vec4(34.0, 40.0, 145.0, 160.0);
+uniform float wet : hint_range(0.0, 1.0) = 0.0;
+uniform float snow : hint_range(0.0, 1.0) = 0.0;
+
+varying flat float shown;
+varying flat float side; // сторона дерева, дробная: между двумя картинками переход точками
+varying flat float column;
+varying flat vec3 tint;
+varying flat vec3 across;
+varying flat vec3 toward;
+
+void vertex() {
+	vec3 root = MODEL_MATRIX[3].xyz;
+	vec3 to = eye - root;
+	float far = length(to.xz);
+	toward = vec3(to.x, 0.0, to.z) / max(far, 0.01);
+	across = vec3(toward.z, 0.0, -toward.x);
+	float come = clamp((far - show.x) / (show.y - show.x), 0.0, 1.0);
+	float gone = clamp((far - show.z) / (show.w - show.z), 0.0, 1.0);
+	shown = gone > 0.0 ? 1.0 + gone : come;
+	column = floor(INSTANCE_CUSTOM.g * cells.x + 0.5);
+	tint = mix(vec3(0.80, 0.82, 0.84), vec3(1.16, 1.12, 1.02), INSTANCE_CUSTOM.r);
+	vec2 local = vec2(dot(toward, MODEL_MATRIX[0].xyz), dot(toward, MODEL_MATRIX[2].xyz));
+	side = (atan(local.x, local.y) / TAU + 1.0) * cells.y;
+	float size = INSTANCE_CUSTOM.b * 64.0;
+	float grow = length(MODEL_MATRIX[1].xyz);
+	VERTEX = come <= 0.0 || gone >= 1.0 ? root
+			: root + (across * (UV.x - 0.5) * size * 0.5 + vec3(0.0, (1.0 - UV.y) * size - sink, 0.0)) * grow;
+	NORMAL = vec3(0.0, 1.0, 0.0);
+}
+
+float dither(vec2 p) { return fract(52.9829189 * fract(dot(floor(p), vec2(0.06711056, 0.00583715)))); }
+
+void fragment() {
+	float d = dither(FRAGCOORD.xy);
+	if (shown > 1.0 ? d < shown - 1.0 : d >= shown) discard;
+	// Середина промежутка между сторонами — узкий переход
+	float row = mod(floor(side) + step(d, smoothstep(0.4, 0.6, fract(side))), cells.y);
+	vec2 uv = (vec2(column, row) + clamp(UV, 0.004, 0.996)) / cells;
+	vec4 c = textureGrad(far_map, uv, dFdx(UV) / cells, dFdy(UV) / cells);
+	if (c.a < 0.43) discard;
+	// Картинка снята вполсилы: у рыжей коры цвет ярче единицы
+	c.rgb *= 1.75 * tint * gain * (1.0 - 0.35 * wet);
+	// Освещаем как округлую крону
+	vec3 n = normalize(across * (UV.x - 0.5) * 2.2 + toward * 0.5 + vec3(0.0, 0.75, 0.0));
+	float white = snow * smoothstep(0.35, 0.75, c.g / (c.r + c.b + 0.02) + 0.25);
+	ALBEDO = mix(c.rgb, vec3(0.62, 0.65, 0.70), white * 0.7);
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	ROUGHNESS = 0.9;
+	SPECULAR = 0.1;
+}

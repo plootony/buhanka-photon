@@ -1,0 +1,6 @@
+{"kind": "birch", "layers": {"bark": "birch_bark"}, "triangles": [8000, 2000, 700],
+ "common": {"species": "Silver Birch", "habit": "winter", "spread": 0.2, "start": 0.3, "droop": 0.8, "lift": 0.75, "branches": 30, "twigs": "#5e463c", "tint": {"bark": [0.6, 0.58, 0.55]}},
+ "variants": [
+  {"seed": 6132, "height": 15, "radius": 0.104},
+  {"seed": 4107, "height": 17.5, "radius": 0.132, "start": 0.38, "bend": 0.28},
+  {"seed": 915, "height": 12.5, "radius": 0.085, "start": 0.24, "bend": 0.35}]}

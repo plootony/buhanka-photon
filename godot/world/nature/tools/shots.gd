@@ -43,11 +43,30 @@ func _run() -> void:
 	await _spot("verge", Vector3(ground.road.x_at(0.0) + 4.5, 1.6, 0.0), Vector3(ground.road.x_at(-14.0), 1.0, -14.0))
 	await _spot("thick", Vector3(-45, 1.7, -20), Vector3(-60, 1.7, -34))
 	await _spot("edge", Vector3(ground.road.x_at(-91.0), 1.7, -91.0), Vector3(ground.road.x_at(-91.0) + 6.0, 1.7, -110.0))
+	var view: ForestView = ground.get_node(^"View")
+	view.weather(1.0, 0.0)
+	await _road("wet", 20.0, 1.7, 2.0, 3.0)
+	view.weather(0.0, 1.0)
+	await _road("snow", 20.0, 1.7, 2.0, 3.0)
+	view.weather(0.0, 0.0)
+	for kind: ForestPlants.Kind in [ForestPlants.Kind.LOG, ForestPlants.Kind.ROCK, ForestPlants.Kind.STUMP]:
+		var at := _nearest(kind)
+		await _spot("low_" + ForestPlants.title(kind, 0).get_slice("_", 0), at + Vector3(2.2, 1.5, 2.8), at + Vector3(0, 0.2, 0))
 	await _spot("above", Vector3(-10, 30, 60), Vector3(-6, 0, 5))
 	if bus:
 		var at := bus.global_position
 		await _snap("bus", at + Vector3(4.5, 1.6, -6.0), at + Vector3(0, 1.0, 0))
 	get_tree().quit()
+
+
+## Ближайший к середине дороги предмет этого вида.
+func _nearest(kind: ForestPlants.Kind) -> Vector3:
+	var best := Vector3(1e6, 0, 0)
+	for items: Array in ground.layout.tiles.values():
+		for item: ForestLayout.Item in items:
+			if item.kind == kind and item.at.origin.length() < best.length():
+				best = item.at.origin
+	return Vector3(best.x, 0, best.z)
 
 
 func _road(shot: String, z: float, up: float, to_z: float, to_up: float) -> void:
@@ -69,4 +88,17 @@ func _snap(shot: String, from: Vector3, to: Vector3) -> void:
 		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
 	get_tree().root.get_texture().get_image().save_png(out.path_join(shot + ".png"))
-	print("СНИМОК ", shot)
+	var with := _count()
+	ground.get_node(^"View").hide()
+	for i in 3:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var bare := _count()
+	ground.get_node(^"View").show()
+	print("СНИМОК %-6s лес добавляет: вызовов %d, треугольников %d тыс." % [shot, with.x - bare.x, (with.y - bare.y) / 1000])
+
+
+## Сколько нарисовано за кадр: вызовы и треугольники. На скорость компьютера это не опирается.
+func _count() -> Vector2i:
+	return Vector2i(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))

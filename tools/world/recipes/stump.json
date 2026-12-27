@@ -1,0 +1,5 @@
+{"kind": "stump", "layers": {"bark": "moss_bark", "cut": "cut_wood"}, "whole": true, "triangles": [900, 300],
+ "common": {"species": "Norway Spruce", "habit": "moss", "height": 16, "density": 0, "cutBranches": "clear", "start": 0.4, "branches": 4, "flare": 0.25, "surfaceRoots": 0, "cutWeathering": 1, "regrowthYears": 0, "grey": 0.8, "tint": {"bark": [0.62, 0.55, 0.46], "cut": [0.45, 0.45, 0.45]}},
+ "variants": [
+  {"seed": 40, "radius": 0.25, "cutHeight": 0.45},
+  {"seed": 41, "radius": 0.32, "cutHeight": 0.6, "cutAngle": 9}]}

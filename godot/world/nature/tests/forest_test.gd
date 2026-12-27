@@ -4,7 +4,7 @@ extends Node3D
 ##   ... -- layout | drive | hit        (одна группа: их можно гонять одновременно)
 
 const GROUPS := {
-	"layout": ["_height", "_relief", "_same_forest", "_graphics", "_road_free"],
+	"layout": ["_height", "_relief", "_same_forest", "_graphics", "_road_free", "_models"],
 	"drive": ["_drive_through"],
 	"hit": ["_car_hits_trunk", "_player_hits_trunk"],
 }
@@ -207,6 +207,38 @@ func _road_free() -> void:
 
 
 # ---------------------------------------------------------------- Езда
+
+func _models() -> void:
+	var bad: Array[String] = []
+	for kind: ForestPlants.Kind in ForestPlants.SIZES:
+		for i: int in ForestPlants.SIZES[kind].size():
+			var size: Dictionary = ForestPlants.SIZES[kind][i]
+			var mesh := ForestPlants.mesh(kind, i, 0)
+			var box := mesh.get_aabb()
+			var tall := box.size.x if kind == ForestPlants.Kind.LOG else box.end.y
+			var low := 0.0
+			var trunk := 0.0  # толщина ствола от его собственной оси: он бывает кривым
+			var ring := PackedVector2Array()
+			for v: Vector3 in mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+				var r := Vector2(v.x, v.z).length()
+				if v.y > 0.1 and v.y < 3.0:
+					low = maxf(low, r)
+				if v.y > 0.8 and v.y < 1.8 and r < 0.6:
+					ring.append(Vector2(v.x, v.z))
+			if kind in [ForestPlants.Kind.BIRCH, ForestPlants.Kind.PINE] and not ring.is_empty():
+				var mid := Vector2.ZERO
+				for p in ring:
+					mid += p / ring.size()
+				for p in ring:
+					trunk += p.distance_to(mid) / ring.size()
+				if absf(trunk - size.r) > 0.05:
+					bad.append("%s ствол %.2f вместо %.2f" % [ForestPlants.title(kind, i), trunk, size.r])
+			if absf(tall - size.h) > size.h * 0.12:
+				bad.append("%s высота %.2f вместо %.2f" % [ForestPlants.title(kind, i), tall, size.h])
+			if ForestPlants.is_tree(kind) and low > size.wide + 0.15:
+				bad.append("%s внизу %.2f вместо %.2f" % [ForestPlants.title(kind, i), low, size.wide])
+	check("Модели совпадают с размерами в списке", bad.is_empty(), ", ".join(bad))
+
 
 func _drive_through() -> void:
 	var robot := RobotDriver.new()

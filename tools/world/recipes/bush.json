@@ -1,0 +1,5 @@
+{"kind": "bush", "layers": {"bark": "bush_bark"}, "triangles": [2400, 800],
+ "common": {"density": 0, "tint": {"bark": [0.52, 0.46, 0.46]}},
+ "variants": [
+  {"species": "Common Hazel", "seed": 44097, "height": 1.8, "spread": 0.5},
+  {"species": "Grey Willow", "habit": "winter", "seed": 125001, "height": 2.7, "radius": 0.03}]}

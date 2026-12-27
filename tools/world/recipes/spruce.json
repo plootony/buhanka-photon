@@ -1,0 +1,5 @@
+{"kind": "spruce", "layers": {"bark": "spruce_bark", "leaf": "spruce_needles"}, "triangles": [9000, 2400, 900], "hide": 0.4,
+ "common": {"narrow": 0.48, "species": "Norway Spruce", "start": 0.06, "spread": 0.068, "branches": 52, "droop": 0.5, "density": 1.5, "leaf": "#2c3b2a", "tips": "#56613f"},
+ "variants": [
+  {"seed": 2203, "height": 18, "radius": 0.17},
+  {"seed": 518, "height": 13.5, "radius": 0.12, "spread": 0.075, "narrow": 0.4}]}

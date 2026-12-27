@@ -1,0 +1,6 @@
+{"kind": "pine", "layers": {"bark": "pine_bark", "leaf": "pine_needles"}, "triangles": [9000, 2400, 900],
+ "common": {"species": "Scots Pine", "start": 0.6, "spread": 0.18, "lift": 0.2, "branches": 16, "forks": 5, "bend": 0.12, "leafSize": 0.34, "density": 0.45, "bark": "#76675a", "youngBark": "#c08c62", "barkTransition": 0.4, "leaf": "#4d5c40", "tips": "#7c8560", "rust": 1.5, "irregularity": 0.6},
+ "variants": [
+  {"seed": 98, "height": 20, "radius": 0.166},
+  {"seed": 731, "height": 22.5, "radius": 0.196, "start": 0.7},
+  {"seed": 2045, "height": 18, "radius": 0.14, "start": 0.62, "bend": 0.2}]}

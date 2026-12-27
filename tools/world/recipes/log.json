@@ -1,0 +1,5 @@
+{"kind": "log", "layers": {"bark": "log_wood", "leaf": "log_wood"}, "whole": true, "triangles": [1400, 450],
+ "common": {"species": "Mossy Fallen Timber", "grey": 0.65, "tint": {"bark": [0.8, 0.72, 0.6], "leaf": [0.8, 0.72, 0.6]}},
+ "variants": [
+  {"seed": 7, "fit": {"length": 6.0, "radius": 0.13}},
+  {"seed": 23, "fit": {"length": 7.5, "radius": 0.17}}]}

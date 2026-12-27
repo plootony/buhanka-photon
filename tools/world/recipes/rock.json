@@ -1,0 +1,6 @@
+{"kind": "rock", "layers": {"bark": "stone"}, "whole": true, "triangles": [700, 220],
+ "common": {"species": "Granite Boulder", "matrix": "#7d7a74", "mineral": "#a89c90", "lichen": 0.6, "roundness": 0.4, "tint": {"bark": [0.42, 0.42, 0.46]}},
+ "variants": [
+  {"seed": 35112, "fit": {"height": 0.45, "radius": 0.3}},
+  {"seed": 512, "fit": {"height": 0.7, "radius": 0.45}},
+  {"seed": 90, "fit": {"height": 0.3, "radius": 0.2}}]}

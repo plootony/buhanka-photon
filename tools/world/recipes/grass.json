@@ -1,0 +1,6 @@
+{"kind": "grass", "grass": true,
+ "common": {"preset": "pasture", "quality": "mobile", "dryness": 0.35, "green": "#8d8468", "tips": "#b3a684", "patchiness": 0},
+ "variants": [
+  {"seed": 3, "height": 0.42, "width": 0.012, "bend": 0.7, "tufts": 5, "size": 0.32},
+  {"seed": 14, "height": 0.24, "width": 0.011, "bend": 0.85, "tufts": 6, "size": 0.4},
+  {"seed": 27, "height": 0.62, "width": 0.011, "bend": 0.5, "tufts": 4, "size": 0.26}]}
