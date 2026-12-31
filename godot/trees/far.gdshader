@@ -31,8 +31,7 @@ void vertex() {
 }
 
 void fragment() {
-	// Отражения машины (shine.gd, камера без слоя машины) снимают грань раз в пять кадров: новый узор там мельтешил бы в стёклах
-	float d = dots(FRAGCOORD.xy, (CAMERA_VISIBLE_LAYERS & 4u) != 0u ? TIME : 0.0);
+	float d = dots(FRAGCOORD.xy, GRAIN);
 	if (hidden(d)) discard;
 	float col = mod(floor(turn) + step(fract(d + 0.61), smoothstep(0.35, 0.65, fract(turn))), CELLS.x);
 	vec2 uv = (vec2(col, row) + clamp(UV, 0.006, 0.994)) / CELLS;

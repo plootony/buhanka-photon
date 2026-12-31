@@ -25,8 +25,9 @@ void vertex() {
 }
 
 void fragment() {
-	// Низ тает в тумане
-	if (!lights && 0.88 * smoothstep(-3.0, 11.0, tall) < fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy) + 5.588238 * floor(mod(TIME * 60.0, 64.0)), vec2(0.06711056, 0.00583715))))) {
+	// Низ тает в тумане. Узор в зеркалах стоит, как в trees/tree.gdshaderinc
+	float turn = (CAMERA_VISIBLE_LAYERS & 2u) != 0u ? floor(mod(TIME * 60.0, 64.0)) : 0.0;
+	if (!lights && 0.88 * smoothstep(-3.0, 11.0, tall) < fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy) + 5.588238 * turn, vec2(0.06711056, 0.00583715))))) {
 		discard;
 	}
 	ALBEDO = lights ? vec3(0.0) : COLOR.rgb * 0.55;

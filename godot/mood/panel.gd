@@ -33,13 +33,13 @@ func _ready() -> void:
 	layer = 20
 	var box := _frame()
 	_time_head = _head(box, "Время суток")
-	_time = _slider(0.0, LAST)
+	_time = MenuKit.slider(0.0, LAST)
 	_time_text = _row(box, "", _time)
 	_time.value_changed.connect(func(v: float) -> void: Mood.go(v + Mood.DAWN, true, Mood.clear_goal()))
 	_time.gui_input.connect(func(e: InputEvent) -> void:
 		if _double(e) and _time.editable:
 			Mood.go(roundf(Mood.time), false, Mood.clear_goal()))
-	var line := _line(box)
+	var line := MenuKit.line(box)
 	line.add_theme_constant_override(&"separation", 4)
 	for i in TIMES.size():
 		var t := TIMES[i]
@@ -73,13 +73,13 @@ func _ready() -> void:
 			_colors(box, "Цвет светов", "light_tint")
 
 	box.add_child(HSeparator.new())
-	line = _line(box)
+	line = MenuKit.line(box)
 	var compare := _button(line, "Сравнить", Callable())
 	compare.tooltip_text = "Держите нажатой: кадр без цветокора"
 	compare.button_down.connect(func() -> void: grade.plain = true)
 	compare.button_up.connect(func() -> void: grade.plain = false)
 	_button(line, "Сбросить", func() -> void: _go(MoodGrade.defaults()))
-	line = _line(box)
+	line = MenuKit.line(box)
 	_button(line, "Сохранить", func() -> void:
 		_say("Сохранено, загрузится при запуске" if grade.save() == OK else "Не удалось записать файл"))
 	_button(line, "Скопировать числа", func() -> void:
@@ -87,7 +87,7 @@ func _ready() -> void:
 		_say("Числа в буфере обмена"))
 	_note = Label.new()
 	_note.text = "Двойной щелчок по ползунку — сброс"
-	_text(_note, 12, DIM)
+	MenuKit.ink(_note, 12, DIM)
 	box.add_child(_note)
 	grade.changed.connect(_show_values)
 	Mood.changed.connect(_show_time)
@@ -181,86 +181,38 @@ func _fit(panel: Control) -> void:
 	panel.scale = Vector2.ONE * minf(1.0, (get_viewport().get_visible_rect().size.y - 28.0) / panel.size.y)
 
 
-func _text(c: Control, size: int, color: Color) -> void:
-	c.add_theme_font_size_override(&"font_size", size)
-	c.add_theme_color_override(&"font_color", color)
-
-
 func _head(box: Control, text: String) -> Label:
-	var l := Label.new()
-	l.text = text
-	_text(l, 13, DIM)
-	box.add_child(l)
-	return l
-
-
-func _line(box: Control) -> HBoxContainer:
-	var h := HBoxContainer.new()
-	h.add_theme_constant_override(&"separation", 6)
-	box.add_child(h)
-	return h
-
-
-func _flat(color: Color, height := 0.0) -> StyleBoxFlat:
-	var s := StyleBoxFlat.new()
-	s.bg_color = color
-	s.set_corner_radius_all(3)
-	s.content_margin_top = height
-	s.content_margin_bottom = height
-	return s
+	return MenuKit.label(box, text, 13, DIM)
 
 
 func _button(box: Control, text: String, act: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
+	var b := MenuKit.button(box, text, act, INK)
 	b.focus_mode = Control.FOCUS_NONE # пробел и стрелки остаются машине
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_text(b, 13, INK)
-	b.add_theme_stylebox_override(&"normal", _flat(Color(1, 1, 1, 0.08), 4))
-	b.add_theme_stylebox_override(&"hover", _flat(Color(1, 1, 1, 0.16), 4))
-	b.add_theme_stylebox_override(&"pressed", _flat(Color(1, 1, 1, 0.26), 4))
-	if act.is_valid():
-		b.pressed.connect(act)
-	box.add_child(b)
 	return b
-
-
-func _slider(from: float, to: float) -> HSlider:
-	var s := HSlider.new()
-	s.min_value = from
-	s.max_value = to
-	s.step = 0.01
-	s.focus_mode = Control.FOCUS_NONE
-	s.scrollable = false
-	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	s.add_theme_stylebox_override(&"slider", _flat(Color(1, 1, 1, 0.14), 1.5))
-	s.add_theme_stylebox_override(&"grabber_area", _flat(Color(1, 1, 1, 0.30), 1.5))
-	s.add_theme_stylebox_override(&"grabber_area_highlight", _flat(Color(1, 1, 1, 0.45), 1.5))
-	return s
 
 
 ## Подпись, ползунок, число. Возвращает число.
 func _row(box: Control, text: String, slider: HSlider) -> Label:
-	var h := _line(box)
+	var h := MenuKit.line(box)
 	if text:
 		var l := Label.new()
 		l.text = text
 		l.custom_minimum_size.x = 138
-		_text(l, 13, INK)
+		MenuKit.ink(l, 13, INK)
 		h.add_child(l)
 	h.add_child(slider)
 	var n := Label.new()
 	n.custom_minimum_size.x = 40
 	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_text(n, 13, INK)
+	MenuKit.ink(n, 13, INK)
 	h.add_child(n)
 	return n
 
 
 func _knob(box: Control, key: String) -> void:
 	var k: Array = MoodGrade.KNOBS[key]
-	var s := _slider(k[1], k[2])
+	var s := MenuKit.slider(k[1], k[2])
 	s.value_changed.connect(func(v: float) -> void:
 		if _glide:
 			_glide.kill()
@@ -274,11 +226,11 @@ func _knob(box: Control, key: String) -> void:
 
 
 func _colors(box: Control, text: String, key: String) -> void:
-	var h := _line(box)
+	var h := MenuKit.line(box)
 	var l := Label.new()
 	l.text = text
 	l.custom_minimum_size.x = 138
-	_text(l, 13, INK)
+	MenuKit.ink(l, 13, INK)
 	h.add_child(l)
 	_swatches[key] = []
 	for i in MoodGrade.TINTS.size():
@@ -287,9 +239,9 @@ func _colors(box: Control, text: String, key: String) -> void:
 		b.tooltip_text = MoodGrade.TINTS[i][0]
 		b.toggle_mode = true
 		b.custom_minimum_size.y = 20
-		b.add_theme_stylebox_override(&"normal", _flat(c.darkened(0.35)))
-		b.add_theme_stylebox_override(&"hover", _flat(c))
-		var on := _flat(c)
+		b.add_theme_stylebox_override(&"normal", MenuKit.flat(c.darkened(0.35)))
+		b.add_theme_stylebox_override(&"hover", MenuKit.flat(c))
+		var on := MenuKit.flat(c)
 		on.set_border_width_all(2)
 		on.border_color = INK
 		b.add_theme_stylebox_override(&"pressed", on)

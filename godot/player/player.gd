@@ -39,7 +39,6 @@ const CHASE_BUS_UP := 1.9 ## Точка над машиной: отсюда ка
 const CHASE_BUS_PITCH := -5.6 ## Наклон, °: горизонт на 0,4 высоты кадра от верха
 const CHASE_BUS_FOV := 55.0
 const CHASE_BUS_FLOOR := 0.6 ## Не ниже этого над землёй, м
-const FOV := 70.0
 const EYES_SHIFT := Vector3(-0.05, -0.01, -0.12) ## Глаза на переднем сиденье от головы, в осях машины: к середине, вниз, назад
 ## Взгляд с переднего сиденья по умолчанию, °: чуть вниз и к середине машины, в кадр входят дорога и приборы.
 const REST_PITCH := -7.0
@@ -156,6 +155,9 @@ func _ready() -> void:
 	ray.enabled = false
 	ray.add_exception(self_use)
 	sync.spawned.connect(_on_spawned)
+	Prefs.changed.connect(func(key: StringName) -> void:
+		if key == &"fov" and camera.current:
+			_place_camera(0.0)) # на паузе кадры игрока стоят, а угол обзора видно сразу
 
 
 func _on_spawned() -> void:
@@ -170,36 +172,38 @@ func _on_spawned() -> void:
 		camera.far = 4000.0 if get_tree().get_first_node_in_group(&"atmosphere") else 300.0  # полигон мал
 		ray.enabled = true
 		name_label.visible = false
-		_grab_mouse(true)
+		grab_mouse(not in_menu())
 	name_label.text = net_nickname
 	_apply_layers()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _is_local:
+	if not _is_local or in_menu():
 		return
 	var sky := get_tree().get_first_node_in_group(&"atmosphere") as Atmosphere
 	if sky and (event.is_action_pressed(&"grade") or sky.is_panel_open()):
 		if event.is_action_pressed(&"grade") or event.is_action_pressed(&"ui_cancel"):
 			sky.toggle_panel()
-			_grab_mouse(not sky.is_panel_open())
+			grab_mouse(not sky.is_panel_open())
+			get_viewport().set_input_as_handled() # этот Esc паузу не откроет
 		return  # пока панель открыта, мышь и действия её, а ехать и идти можно
-	if event.is_action_pressed(&"hands"):
+	if event is InputEventMouseButton and event.pressed:
 		if not _mouse_grabbed:
-			_grab_mouse(true)
+			grab_mouse(true)
 			return  # этот щелчок только вернул мышь в игру
 		if Time.get_ticks_msec() - _focus_time < 250:
 			return  # а этот — окно
 	if event is InputEventMouseMotion:
 		_idle = 0.0
-	if event is InputEventMouseMotion and _mouse_grabbed and free_camera:
-		_fly.x = wrapf(_fly.x - event.relative.x * mouse_sensitivity, -PI, PI)
-		_fly.y = clampf(_fly.y - event.relative.y * mouse_sensitivity, -1.5, 1.5)
-	elif event is InputEventMouseMotion and _mouse_grabbed:
-		net_yaw = wrapf(net_yaw - event.relative.x * mouse_sensitivity, -PI, PI)
-		net_pitch = clampf(net_pitch - event.relative.y * mouse_sensitivity, -1.4, 1.4)
-	elif event.is_action_pressed(&"ui_cancel"):
-		_grab_mouse(not _mouse_grabbed)
+	if event is InputEventMouseMotion and _mouse_grabbed:
+		var turn: Vector2 = event.relative * mouse_sensitivity * Prefs.value(&"mouse_speed")
+		if Prefs.value(&"mouse_flip"):
+			turn.y = -turn.y
+		if free_camera:
+			_fly = Vector2(wrapf(_fly.x - turn.x, -PI, PI), clampf(_fly.y - turn.y, -1.5, 1.5))
+		else:
+			net_yaw = wrapf(net_yaw - turn.x, -PI, PI)
+			net_pitch = clampf(net_pitch - turn.y, -1.4, 1.4)
 	elif event.is_action_pressed(&"free_camera") and not outside_camera:
 		free_camera = not free_camera
 	elif free_camera:
@@ -229,8 +233,15 @@ func _notification(what: int) -> void:
 		_focus_time = Time.get_ticks_msec()
 
 
+## Открыто меню (по сети мир при этом идёт дальше): стоим и ничего не делаем.
+func in_menu() -> bool:
+	var hud := get_tree().get_first_node_in_group(&"hud")
+	return hud != null and hud.menu.visible
+
+
+## Взять мышь в игру или отпустить; начатое действие отменяется.
 ## Свой признак, а не Input.mouse_mode: без окна (--headless) режим мыши не меняется.
-func _grab_mouse(on: bool) -> void:
+func grab_mouse(on: bool) -> void:
 	_mouse_grabbed = on
 	_hold.cancel()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if on else Input.MOUSE_MODE_VISIBLE
@@ -430,7 +441,7 @@ func _local_tick(delta: float) -> void:
 			net_world_pos = global_position
 	_wheel_time = _wheel_time + delta if net_seat == 0 else 0.0
 	_feel_push(bus, delta)
-	if free_camera:
+	if free_camera or in_menu():
 		_focus = null
 		_actions = []
 		_show_actions()
@@ -441,8 +452,9 @@ func _local_tick(delta: float) -> void:
 
 
 func _walk(delta: float) -> void:
-	var input := Vector2.ZERO if free_camera else Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
-	var jump := Input.is_action_just_pressed(&"jump") and not free_camera
+	var still := free_camera or in_menu()
+	var input := Vector2.ZERO if still else Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
+	var jump := Input.is_action_just_pressed(&"jump") and not still
 	if jump and net_crouch:
 		_stand_tall()
 		jump = false
@@ -634,7 +646,7 @@ func _show_actions() -> void:
 	var lines := {}  # строка -> запрет ли это; одинаковые причины показываем один раз
 	for a: Dictionary in _actions:
 		if a.text != "":
-			lines[a.text if a.key == &"" else a.blocked if a.blocked != "" else "[%s%s] %s" % [Net.key_name(a.key), ", удерживать" if a.hold > 0.0 else "", a.text]] = a.blocked != ""
+			lines[a.text if a.key == &"" else a.blocked if a.blocked != "" else "[%s%s] %s" % [Keys.text(a.key), ", удерживать" if a.hold > 0.0 else "", a.text]] = a.blocked != ""
 	hud.set_actions(lines, _hold.progress())
 	var driver := ""
 	if net_seat == 0 and not free_camera:
@@ -642,16 +654,16 @@ func _show_actions() -> void:
 	var keys := ""
 	var help := ""
 	if free_camera:
-		keys = "Свободная камера:   %s%s%s%s лететь   %s вверх   %s вниз   %s быстрее   %s выйти" \
-				% [&"move_forward", &"move_left", &"move_back", &"move_right", &"jump", &"crawl", &"sprint", &"free_camera"].map(Net.key_name)
+		keys = "Свободная камера:   %s %s %s %s лететь   %s вверх   %s вниз   %s быстрее   %s выйти" \
+				% [&"move_forward", &"move_left", &"move_back", &"move_right", &"jump", &"crawl", &"sprint", &"free_camera"].map(Keys.text)
 	elif net_seat != 0:
-		keys = "%s вид   %s свободная камера" % [&"view", &"free_camera"].map(Net.key_name)
+		keys = "%s вид   %s свободная камера" % [&"view", &"free_camera"].map(Keys.text)
 		if net_vehicle_id == 0:
-			keys = "%s %s   " % [Net.key_name(&"crouch"), "встать" if net_crouch else "присесть"] + keys
+			keys = "%s %s   " % [Keys.text(&"crouch"), "встать" if net_crouch else "присесть"] + keys
 	elif _wheel_time < HELP_TIME or Input.is_action_pressed(&"help"):
 		help = driver_keys()
 	else:
-		keys = "%s клавиши" % Net.key_name(&"help")
+		keys = "%s клавиши" % Keys.text(&"help")
 	hud.set_keys(driver, keys, help)
 
 
@@ -664,7 +676,7 @@ func is_cranking() -> bool:
 func driver_keys() -> String:
 	return "[%s, %s] передача   [%s] полный привод   [%s] пониженная   [%s] блокировка\n[%s] огни   [%s] дальний   [%s   %s] поворотники   [%s] аварийка   [%s, %s, удерживать] на колёса, убрать грязь   [%s] вид   [%s, удерживать] эти клавиши" \
 			% [&"gear_down", &"gear_up", &"toggle_4wd", &"toggle_low", &"toggle_lock", &"lights", &"high_beam", &"turn_left", &"turn_right", &"hazard",
-			&"respawn", &"reset_mud", &"view", &"help"].map(Net.key_name)
+			&"respawn", &"reset_mud", &"view", &"help"].map(Keys.text)
 
 
 # ---------------------------------------------------------------- Чужой игрок
@@ -753,7 +765,7 @@ func _place_camera(delta: float) -> void:
 	mannequin.visible = not from_eyes or (net_seat >= 0 and absf(mannequin.look_yaw) < BODY_LOOK)
 	Mood.inside = from_eyes and net_vehicle_id != 0
 	ray.transform = Transform3D.IDENTITY
-	camera.fov = FOV
+	camera.fov = Prefs.value(&"fov")
 	camera.near = 0.03 if from_eyes else 0.1
 	if outside_camera:
 		return
@@ -776,6 +788,9 @@ func _place_camera(delta: float) -> void:
 
 func _fly_camera(delta: float) -> void:
 	var look := Basis.from_euler(Vector3(_fly.y, _fly.x, 0.0))
+	if in_menu():
+		camera.global_basis = look
+		return
 	var side := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
 	var move := look * Vector3(side.x, 0.0, side.y) + Vector3.UP * Input.get_axis(&"crawl", &"jump")
 	var speed := FLY_FAST if Input.is_action_pressed(&"sprint") else FLY_SPEED

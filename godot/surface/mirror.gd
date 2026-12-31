@@ -9,6 +9,7 @@ const DETAIL := 8 ## Бит слоя «не для зеркала дороги»
 
 var plane := Plane(Vector3.UP, 0.0)
 var strength := 1.0 ## 0 — выключено и не рисуется
+var share := 1.0 ## Доля обычной подробности картинки
 var every := 1 ## Рисовать раз в столько кадров: 2 — для дальнего, вблизи отражение столбов дрожало бы
 
 var margin := 16.0 ## Насколько угол зрения шире, чем у камеры, °: запас на рябь и уклоны
@@ -75,7 +76,7 @@ func _process(_delta: float) -> void:
 	if _shown and Engine.get_process_frames() % every:
 		return
 	_shown = true
-	var size := Vector2i(get_viewport().get_visible_rect().size * _scale)
+	var size := Vector2i(get_viewport().get_visible_rect().size * _scale * share)
 	if _view.size != size:
 		_view.size = size
 		for i in _blur.size():

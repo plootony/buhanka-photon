@@ -56,6 +56,12 @@ script = ExtResource("7_air")
 [node name="BusSpawn" type="Marker3D" parent="."]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0.15, 85)
 
+[node name="MenuView" type="Camera3D" parent="."]
+transform = Transform3D(0.998629, -0.001054, 0.052337, 0, 0.999797, 0.02013, -0.052348, -0.020102, 0.998427, -2.85, 1.3, 93.4)
+current = true
+fov = 55.0
+far = 300.0
+
 [node name="SpawnPoints" type="Node3D" parent="."]
 
 [node name="P1" type="Marker3D" parent="SpawnPoints"]

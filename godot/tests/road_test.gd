@@ -13,7 +13,7 @@ var me: NetPlayer
 func _run() -> void:
 	main = load("res://game/road.tscn").instantiate()
 	add_child(main)
-	(main.get_node(^"HUD/Menu/Local") as Button).pressed.emit()
+	main.menu.play_alone()
 	await _wait(2.5)
 	bus = get_tree().get_first_node_in_group(&"vehicles")
 	me = Net.local_player
@@ -51,7 +51,7 @@ func _side(p: Vector3) -> float:
 
 func _maps() -> void:
 	var there := Maps.ALL.all(func(m: Dictionary) -> bool: return ResourceLoader.exists(m.scene))
-	check("Карты в меню: дорога первой, обе сцены на месте", there and Maps.ALL[0].key == "road" and Maps.ALL[1].key == "polygon" and main.map_pick.selected == 0 and main.map_pick.item_count == 2)
+	check("Карты в меню: дорога первой, обе сцены на месте", there and Maps.ALL[0].key == "road" and Maps.ALL[1].key == "polygon" and main.menu.here == 0)
 	var early: Node = load("res://autoload/gfx.gd").new() # главная сцена создаётся до _ready автолоадов, цветокор уже тогда спрашивает про ultra
 	check("Графика известна до запуска сцены", early.ultra == ProjectSettings.get_setting("graphics/ultra", false))
 	early.free()

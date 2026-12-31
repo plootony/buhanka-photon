@@ -2,7 +2,7 @@ class_name CarShine
 extends Node
 ## Отражения машины. Вокруг неё снимаются пять граней мира (по одной в кадр, без самой машины, травы и мелочи), из них каждый кадр
 ## собирается круговая картинка для нынешнего места (shine_map.glsl). Материалы берут её через reflect.gdshaderinc.
-## Дорога и земля про неё не знают. Машин в мире может быть несколько, картинка одна — вокруг Mood.car. Из кабины и при ручке в нуле ничего не рисуется.
+## Дорога и земля про неё не знают. Машин в мире может быть несколько, картинка одна — вокруг Mood.car. Из кабины и при выключенной ручке ничего не рисуется.
 
 const FACE := 256 ## Сторона грани; хранится вдвое меньше
 const MAP := Vector2i(512, 256)
@@ -84,7 +84,7 @@ func _process(delta: float) -> void:
 	var main := get_viewport().get_camera_3d()
 	var t := _car.get_global_transform_interpolated()
 	var at := t * Vector3(0, UP, 0)
-	var on := Mood.shine > 0.0 and main != null and not _inside(t.affine_inverse() * main.global_position)
+	var on: bool = Prefs.value(&"car_mirror") and Mood.shine > 0.0 and main != null and not _inside(t.affine_inverse() * main.global_position)
 	RenderingServer.global_shader_parameter_set(&"car_shine", Vector4(at.x, at.y, at.z, Mood.shine if on else 0.0))
 	if not on:
 		_was = Vector3.INF

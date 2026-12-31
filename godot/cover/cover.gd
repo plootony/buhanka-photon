@@ -2,6 +2,13 @@ extends Node3D
 ## Напочвенный покров: трава и листья ковром вокруг камеры; кусты, камыш, камни и листья на дороге — на своих местах.
 
 const M := "res://cover/models/"
+## Ручка «Трава и листья»: thick — густота травы вблизи, full — докуда она такая, reach — докуда растёт, leaves — докуда лежат листья, м;
+## bushes — во сколько раз ближе пропадают кусты, камыш и камни
+const GROWTH: Array[Dictionary] = [
+	{thick = 0.5, full = 12.0, reach = 110.0, leaves = 20.0, bushes = 0.45},
+	{thick = 1.0, full = 20.0, reach = 190.0, leaves = 34.0, bushes = 1.0},
+	{thick = 1.0, full = 32.0, reach = 260.0, leaves = 50.0, bushes = 1.0},
+]
 enum { REED_A, REED_B, SEDGE_A, SEDGE_B }
 
 var _grass: Meadow
@@ -36,10 +43,27 @@ func _ready() -> void:
 			map_rect = Vector4(r.position.x, r.position.y, r.size.x, r.size.y), town_rect = Town.RECT,
 			lot_rect = Vector4(Land.LOT.position.x, Land.LOT.position.y, Land.LOT.size.x, Land.LOT.size.y)}), load(M + "leaf_0.res"), load(M + "leaf_1.res"))
 	add_child(_litter)
+	_tune(&"grass")
+	Prefs.changed.connect(_tune)
 	_drop_leaves()
 	_gust = _particles(26, 1.7, Vector3(1.5, 0.05, 0.6), Vector3(0, 0.9, 1), 2.2)
 	_gust.emitting = false
 	_air = _particles(14, 7.0, Vector3(14, 4, 12), Vector3(0.85, 0, 0.5), 0.5)
+
+
+func _tune(key: StringName) -> void:
+	if key == &"grass":
+		var g := GROWTH[Prefs.value(key)]
+		_grass.grow(g.thick, g.full, g.reach)
+		_litter.spread(g.leaves)
+		for s in _scatters:
+			_thin(s)
+
+
+func _thin(s: Scatter) -> void:
+	if s.reach > 100.0: # листья на дороге видны только рядом, их не трогаем
+		s.share = GROWTH[Prefs.value(&"grass")].bushes
+		s.refresh()
 
 
 func _exit_tree() -> void:
@@ -59,6 +83,7 @@ func _scatter(cell: float, reach: float, shadow_to: float, layers := 1) -> Scatt
 	var s := Scatter.new(cell, reach if Gfx.ultra else minf(reach, 150.0))
 	s.shadow_to = shadow_to
 	s.layers = layers
+	_thin(s)
 	add_child(s)
 	_scatters.append(s)
 	return s

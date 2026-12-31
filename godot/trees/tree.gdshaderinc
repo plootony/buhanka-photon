@@ -8,7 +8,9 @@ uniform vec4 show = vec4(-2.0, -1.0, 1e6, 1e7); // появиться между
 varying flat float shown; // 0..1 — появляется, 1..2 — исчезает
 varying vec3 tone;
 
-// Узор каждый кадр новый, TAA складывает его в ровную полупрозрачность
+// Узор каждый кадр новый, TAA складывает его в ровную полупрозрачность.
+// У зеркал TAA нет (камеры без слоя Mirror.HIDDEN: лужи, озеро, стёкла машины): там узор стоит, иначе отражённые кроны кипят
+#define GRAIN ((CAMERA_VISIBLE_LAYERS & 2u) != 0u ? TIME : 0.0)
 float dots(vec2 p, float t) {
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	t = 0.0; // TAA нет, узор стоит

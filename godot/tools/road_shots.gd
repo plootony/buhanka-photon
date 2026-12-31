@@ -7,9 +7,10 @@ extends Node
 ## | x,y,z,tx,ty,tz (камера и цель в осях машины: +Z вперёд, +X левый борт); look=ржавчина,царапины,пятна (0–15 всем деталям);
 ## beam=0|1|2|3 огни: нет, фары, дальний, габариты; turn=left|right|both; stop=1 тормозит; dome=1 свет в салоне;
 ## pitch, yaw — взгляд игрока от носа машины, °; steer=-1..1 руль на стоящей машине; seat=0..3 где сидит; gear=-1 задний ход, стоя; map=polygon — стоя на полигоне, places не нужны; doors=биты net_doors; fov=55; frames=12 — ещё столько кадров подряд; name=имя файла;
-## to=3,4,5,0 — после снимка плавно идти к этим временам (clear — ясный день), кадр каждые 0,25 с; panel=1 — с открытой панелью F1; preset="Как на кадрах" — набор цветокора.
+## to=3,4,5,0 — после снимка плавно идти к этим временам (clear — ясный день), кадр каждые 0,25 с; panel=1 — с открытой панелью F1; preset="Как на кадрах" — набор цветокора;
+## set=shadows:0,water:1 — ручки настроек (autoload/prefs.gd: TABLE).
 
-var opt := {places = "", s = "", time = "", clear = "0", kmh = "50", ride = "2.5", view = "chase", look = "", beam = "1", turn = "", stop = "", dome = "", pitch = "", yaw = "", steer = "0", seat = "0", gear = "", map = "road", doors = "", fov = "55", frames = "0", to = "", panel = "", preset = "", name = ""}
+var opt := {places = "", s = "", time = "", clear = "0", kmh = "50", ride = "2.5", view = "chase", look = "", beam = "1", turn = "", stop = "", dome = "", pitch = "", yaw = "", steer = "0", seat = "0", gear = "", map = "road", doors = "", fov = "55", frames = "0", to = "", panel = "", preset = "", name = "", set = ""}
 var bus: Bukhanka
 var pilot := RoadPilot.new()
 var riding := false
@@ -27,6 +28,8 @@ func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(out)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = 0 # в potato стоит предел 60
+	for it in (opt.set as String).split(",", false):
+		Prefs.put(it.get_slice(":", 0), str_to_var(it.get_slice(":", 1)))
 	var main: Node = load("res://game/%s.tscn" % opt.map).instantiate()
 	add_child(main)
 	if opt.view == "menu":

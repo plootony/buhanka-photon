@@ -128,9 +128,10 @@ func _start() -> void:
 	main = load("res://game/polygon.tscn").instantiate()
 	add_child(main)
 	await _ticks(2)
-	var pick: OptionButton = main.look_pick
-	check("Меню: четыре состояния, сначала потрёпанная", pick.item_count == 4 and pick.selected == LookRoll.Mode.WORN and pick.text == "потрёпанная", pick.text)
-	(main.get_node(^"HUD/Menu/Local") as Button).pressed.emit()
+	main.menu.open(&"alone")
+	var pick: MenuRow = main.menu._rows[&"look"]
+	check("Меню: сначала потрёпанная", LookRoll.NAMES.size() == 4 and pick.value == LookRoll.Mode.WORN)
+	main.menu.play_alone()
 	await _ticks(60)
 	bus = get_tree().get_first_node_in_group(&"vehicles") as Bukhanka
 	me = Net.local_player as NetPlayer

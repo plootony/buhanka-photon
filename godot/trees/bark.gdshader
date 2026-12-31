@@ -32,7 +32,7 @@ void vertex() {
 }
 
 void fragment() {
-	float d = dots(FRAGCOORD.xy, TIME);
+	float d = dots(FRAGCOORD.xy, GRAIN);
 	if (!IN_SHADOW_PASS && bake == 0 && hidden(d)) discard;
 	vec4 c = texture(color_map, vec3(UV, layer));
 	vec4 b = texture(bump_map, vec3(UV, layer));

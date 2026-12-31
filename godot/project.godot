@@ -17,7 +17,9 @@ run/max_fps=60
 
 [autoload]
 
+Prefs="*res://autoload/prefs.gd"
 Gfx="*res://autoload/gfx.gd"
+Keys="*res://autoload/keys.gd"
 Net="*res://autoload/net.gd"
 Land="*res://land/land.gd"
 Mood="*res://mood/mood.gd"
@@ -48,8 +50,8 @@ connection/default_region="eu"
 
 common/physics_ticks_per_second=120
 common/max_physics_steps_per_frame=12
-common/physics_interpolation=true
 3d/physics_engine="Jolt Physics"
+common/physics_interpolation=true
 
 [rendering]
 

@@ -1,5 +1,5 @@
 extends Node3D
-## Главная сцена прототипа: меню, спавн своего персонажа, одна буханка и четыре канистры на комнату.
+## Главная сцена: спавн своего персонажа, одна буханка и четыре канистры на комнату, смена карты и выход в меню (само меню — game/menu/menu.gd).
 
 const PlayerScene := preload("res://player/player.tscn")
 const BusScene := preload("res://vehicle/bukhanka.tscn")
@@ -9,23 +9,18 @@ const BarrelScene := preload("res://props/barrel.tscn")
 const ClockScene := preload("res://game/sky_clock.tscn")
 const LocalSpawner := preload("res://game/local_spawner.gd")
 
-static var _typed := {} ## Что введено в меню: переживает смену карты
+static var _fresh := true ## Игру только что запустили, а не вернулись сюда со сменой сцены
+static var _at_once := false ## --local: сразу в игру, мимо меню, но один раз
 
 @onready var spawner: Node = $FusionSpawner
-@onready var menu: Control = $HUD/Menu
-@onready var room_edit: LineEdit = $HUD/Menu/Room
-@onready var nick_edit: LineEdit = $HUD/Menu/Nick
-@onready var bot_check: CheckBox = $HUD/Menu/Bot
-@onready var map_pick: OptionButton = $HUD/Menu/Map/Pick
-@onready var look_pick: OptionButton = $HUD/Menu/Look/Pick
-@onready var graphics_button: Button = $HUD/Menu/Graphics
-@onready var start_button: Button = $HUD/Menu/Start
-@onready var local_button: Button = $HUD/Menu/Local
-@onready var status_label: Label = $HUD/Menu/Status
+@onready var menu: GameMenu = $HUD/Menu
 @onready var spawn_points: Node3D = find_child("SpawnPoints")
 @onready var bus_spawn: Marker3D = find_child("BusSpawn")
 @onready var spare_doors: Marker3D = find_child("SpareDoors")
 @onready var canisters: Marker3D = find_child("Canisters") ## Где стоят канистры; нет — рядом с машиной
+
+var _shown: Bukhanka ## Машина для вида, пока открыто главное меню
+var _looks_seed := randi() ## Из него износ и у неё, и у настоящей
 
 
 func _ready() -> void:
@@ -38,81 +33,95 @@ func _ready() -> void:
 	spawner.add_spawnable_scene(ClockScene)
 	if has_node(^"WorldEnvironment"):  # полигон; у дороги свет свой, mood/atmosphere.gd
 		Gfx.setup_world(($WorldEnvironment as WorldEnvironment).environment, $Sun)
-	for mode in LookRoll.NAMES:
-		look_pick.add_item(mode)
-	for i in Maps.ALL.size():
-		map_pick.add_item(Maps.ALL[i].name)
-		if Maps.ALL[i].scene == scene_file_path:
-			map_pick.select(i)
-	bot_check.visible = has_node(^"Ground")  # бот знает только полигон
-	_restore_typed()
-	map_pick.item_selected.connect(_on_map_picked)
-	graphics_button.text = "Графика: %s  (сменить на %s)" % (["ultra", "potato"] if Gfx.ultra else ["potato", "ultra"])
-	graphics_button.pressed.connect(_on_graphics_pressed)
-	if Gfx.ultra and not Gfx.has_full_models():
-		status_label.text = "Полные модели не собраны, показываю лёгкие"
-	start_button.pressed.connect(_on_start_pressed)
-	local_button.pressed.connect(_on_local_pressed)
+	# На паузе трава и зеркала считаются дальше: ручки графики видны сразу. Летящие листья и брызги замирают со всеми
+	for part: Node in find_children("Surface", "", false) + find_children("Cover", "", false):
+		part.process_mode = PROCESS_MODE_ALWAYS
+		for bits: Node in part.find_children("*", "GPUParticles3D", true, false):
+			bits.process_mode = PROCESS_MODE_PAUSABLE
 	Net.session_started.connect(_on_session_started)
-	Net.session_failed.connect(_on_session_failed)
+	Net.session_lost.connect(_leave.bind("Связь с комнатой пропала"))
+	menu.map_picked.connect(_load_map)
+	menu.look_picked.connect(_show_looks.unbind(1))
+	menu.left.connect(_leave)
+	menu.here = Maps.ALL.find_custom(func(m: Dictionary) -> bool: return m.scene == scene_file_path)
+	menu.has_bot = has_node(^"Ground")
+	if _fresh and _launch():
+		return
+	menu.start()
+	if _at_once:
+		_at_once = false
+		menu.play_alone.call_deferred()
+	else:
+		_show_bus.call_deferred()
+
+
+## Первый запуск: настройки игрока, слова командной строки, карта прошлого раза. Возвращает, ушли ли на другую карту.
+##   godot --path godot -- --local [--polygon]
+func _launch() -> bool:
+	_fresh = false
 	var args := OS.get_cmdline_user_args()
-	if "--polygon" in args and get_tree().current_scene == self and map_pick.selected == 0:
-		_on_map_picked.call_deferred(1)
-	elif "--local" in args:
-		_on_local_pressed.call_deferred()  # godot --path godot -- --local [--polygon]
+	_at_once = "--local" in args
+	if get_tree().current_scene != self:
+		return false
+	Prefs.restore()
+	var key: String = "polygon" if "--polygon" in args else Maps.ALL[menu.here].key if _at_once else Prefs.noted(&"map", "road")
+	var map := Maps.ALL.find_custom(func(m: Dictionary) -> bool: return m.key == key)
+	if map in [-1, menu.here]:
+		return false
+	menu.hide()
+	get_tree().change_scene_to_file.call_deferred(Maps.ALL[map].scene)
+	return true
 
 
 ## Карту меняют до подключения: сцена другая, остальное в меню — как было.
-func _on_map_picked(i: int) -> void:
-	_typed = {room = room_edit.text, nick = nick_edit.text, bot = bot_check.button_pressed, look = look_pick.selected}
-	start_button.disabled = true
-	local_button.disabled = true
-	map_pick.disabled = true
-	status_label.text = "Загрузка карты..."
+func _load_map(i: int) -> void:
 	for k in 2:
 		await get_tree().process_frame # надпись успевает появиться
 	get_tree().change_scene_to_file(Maps.ALL[i].scene)
 
 
-func _restore_typed() -> void:
-	if _typed.is_empty():
+## Выйти в меню: покинуть комнату и открыть сцену заново. Всё, что было в игре, уходит вместе с ней.
+func _leave(why := "") -> void:
+	if not menu.playing:
 		return
-	room_edit.text = _typed.room
-	nick_edit.text = _typed.nick
-	bot_check.button_pressed = _typed.bot
-	look_pick.select(_typed.look)
+	menu.playing = false
+	GameMenu.after(&"main", why)
+	for k in 2:
+		await get_tree().process_frame
+	get_tree().paused = false
+	process_mode = PROCESS_MODE_DISABLED # пока Fusion отключается, никто уже не ходит и не едет
+	await Net.stop()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	Mood.inside = false
+	Mood.go(Mood.START, true)
+	get_tree().change_scene_to_file(scene_file_path)
 
 
-func _on_graphics_pressed() -> void:
-	var error := Gfx.switch_to(not Gfx.ultra)
-	status_label.text = "Перезапуск..." if error == "" else "Ошибка: %s" % error
+## В главном меню на дороге стоит своя машина: никому не видна и не управляется. С началом игры её убирают.
+func _show_bus() -> void:
+	if menu.playing:
+		return
+	_shown = LocalSpawner.localize(BusScene.instantiate())
+	_shown.transform = bus_spawn.global_transform
+	add_child(_shown)
+	_show_looks()
 
 
-func _on_start_pressed() -> void:
-	start_button.disabled = true
-	local_button.disabled = true
-	map_pick.disabled = true
-	status_label.text = "Подключение..."
-	var room := room_edit.text if room_edit.text != "" else "drive2live"
-	Net.start("%s-%s" % [room, Maps.ALL[map_pick.selected].key], nick_edit.text)
+func _show_looks() -> void:
+	if _shown:
+		_shown.net_looks = _roll()
 
 
-func _on_local_pressed() -> void:
-	Net.start_local(nick_edit.text)
-
-
-func _on_session_failed(reason: String) -> void:
-	start_button.disabled = false
-	local_button.disabled = false
-	map_pick.disabled = false
-	status_label.text = "Ошибка: %s" % reason
+func _roll() -> Array[int]:
+	return LookRoll.roll(Prefs.noted(&"look", 0), _looks_seed)
 
 
 func _on_session_started() -> void:
-	menu.hide()
+	if _shown:
+		_shown.free()
 	if Net.offline:
 		spawner = LocalSpawner.replace(spawner)
-	if bot_check.visible and bot_check.button_pressed:
+	if menu.has_bot and Prefs.noted(&"bot", false):
 		add_child(DriveTestBot.new())
 	# Мир (машину и лут) создаёт первый игрок в комнате. Опоздавшие получат
 	# эти объекты из состояния комнаты автоматически.
@@ -120,7 +129,7 @@ func _on_session_started() -> void:
 		var bus: Node3D = spawner.spawn(BusScene)
 		bus.net_vid = Net.local_id() * 1000 + 1
 		bus.global_transform = bus_spawn.global_transform
-		bus.net_looks = LookRoll.roll(look_pick.selected, randi())  # остальные берут из сети, а не из своего меню
+		bus.net_looks = _roll()  # остальные берут из сети, а не из своего меню
 		var fluids: Array[Canister.Fluid] = [Canister.Fluid.FUEL, Canister.Fluid.FUEL, Canister.Fluid.WATER, Canister.Fluid.OIL]
 		for i in fluids.size():
 			var item: Node3D = spawner.spawn(CanisterScene)

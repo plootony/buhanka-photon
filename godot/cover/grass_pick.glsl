@@ -14,6 +14,7 @@ layout(set = 0, binding = 2, std430) readonly buffer Params {
 	vec4 town_rect;
 	vec4 sight; // отрезок, вдоль которого трава низкая, чтобы не закрывать указатель
 	vec4 lot; // стоянка: угол и размер
+	vec4 dense; // x — докуда густота полная, y — какая она
 	vec4 planes[5]; // кадр: наружу, w — сдвиг
 	vec4 from[LODS]; // x — с какого расстояния подробность, y — сколько мест в пачке
 };
@@ -91,7 +92,7 @@ void main() {
 	float reach = eye.w;
 	float rank = it.w;
 	float flat_d = distance(eye.xz, at);
-	if (flat_d > reach || rank >= pow(20.0 / max(flat_d, 20.0), 1.05)) {
+	if (flat_d > reach || rank >= dense.y * pow(dense.x / max(flat_d, dense.x), 1.05)) {
 		return;
 	}
 	float ground = land(at);
@@ -99,7 +100,7 @@ void main() {
 		return;
 	}
 	float d = distance(eye.xyz, vec3(at.x, ground, at.y));
-	float keep = min(1.0, pow(20.0 / max(d, 20.0), 1.05)) * (1.0 - smoothstep(reach * 0.6, reach, d));
+	float keep = dense.y * min(1.0, pow(dense.x / max(d, dense.x), 1.05)) * (1.0 - smoothstep(reach * 0.6, reach, d));
 	if (rank >= keep) {
 		return;
 	}

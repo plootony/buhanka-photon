@@ -24,7 +24,7 @@ void vertex() {
 
 void fragment() {
 	vec4 c = texture(color_map, vec3(UV, layer));
-	float d = dots(FRAGCOORD.xy, TIME);
+	float d = dots(FRAGCOORD.xy, GRAIN);
 	// Край режем чётко: доля закрытого сохранена в самих уменьшенных картинках (build/tex.py).
 	// Карточка, повёрнутая ребром, выглядит щепкой: она тает от краёв к середине листа.
 	vec3 flat_n = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));

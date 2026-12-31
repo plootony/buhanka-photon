@@ -6,7 +6,8 @@ const DATA := "res://trees/data/"
 const STEPS: Array[float] = [46.0, 90.0, 180.0] ## Где кончаются подробные, средние и простые модели, м
 const BLEND := 0.06 ## Ширина смены, доля расстояния
 const CELLS: Array[float] = [24.0, 48.0, 96.0, 48.0] ## Участок пачки: ближним мелкий, чтобы не гонять лишние вершины; последний — тень
-const SHADOW := 85.0 ## Дальше деревья теней не бросают
+const REACH: Array[float] = [0.6, 1.0, 1.5] ## Ручка «Подробность леса»: во сколько раз дальше эти рубежи
+const SHADOW: Array[float] = [50.0, 85.0, 130.0] ## Дальше деревья теней не бросают; по ручке «Тени»
 const ROW := 16 ## Чисел на дерево в расстановке
 const TRUNK_HEIGHT := 5.0
 
@@ -17,10 +18,15 @@ var kinds: Array[String] = []
 var _lods: Array = [0, 1, 2, 3] if Gfx.ultra else [1, 2] ## 3 — тень. В potato вблизи средние модели, теней нет
 var _meshes: Array[Dictionary] = [] ## порода → {подробность: сетка}
 var _quad := QuadMesh.new()
+var _mats := {} ## подробность → материалы; 3 — дальняя картинка
+var _nodes: Array[Array] = [] ## [пачка, подробность, радиус с запасом]
 
 
 func _ready() -> void:
 	_make_meshes()
+	Prefs.changed.connect(func(key: StringName) -> void:
+		if key in [&"forest", &"shadows"]:
+			_tune())
 	if not bare:
 		_plant()
 
@@ -34,9 +40,10 @@ func _make_meshes() -> void:
 			m.shader = load("res://trees/%s.gdshader" % k)
 			m.set_shader_parameter(&"color_map", load(DATA + k.left(4) + "_color.res"))
 			m.set_shader_parameter(&"bump_map", load(DATA + k.left(4) + "_bump.res"))
-			m.set_shader_parameter(&"show", Vector4(-2, -1, 1e6, 1e7) if lod == 3 else _show(lod))
 			pair.append(m)
 		sets[lod] = pair
+		if lod < 3: # тени от рубежей не зависят
+			_mats[lod] = pair
 	var sides := PackedFloat32Array()
 	for row: Dictionary in info:
 		kinds.append(row.name)
@@ -56,14 +63,33 @@ func _make_meshes() -> void:
 	far.set_shader_parameter(&"color_map", load(DATA + "far_color.res"))
 	far.set_shader_parameter(&"bump_map", load(DATA + "far_bump.res"))
 	far.set_shader_parameter(&"side", sides)
-	far.set_shader_parameter(&"show", _show(3))
+	_mats[3] = [far]
 	_quad.material = far
+	_tune()
 
 
 func _show(lod: int) -> Vector4:
-	var from := Vector2(-2, -1) if lod <= _lods[0] else Vector2(STEPS[lod - 1] * (1.0 - BLEND), STEPS[lod - 1])
-	var to := Vector2(1e6, 1e7) if lod == 3 else Vector2(STEPS[lod] * (1.0 - BLEND), STEPS[lod])
+	var from := Vector2(-2, -1) if lod <= _lods[0] else Vector2(1.0 - BLEND, 1.0) * _step(lod - 1)
+	var to := Vector2(1e6, 1e7) if lod == 3 else Vector2(1.0 - BLEND, 1.0) * _step(lod)
 	return Vector4(from.x, from.y, to.x, to.y)
+
+
+func _step(lod: int) -> float:
+	return STEPS[lod] * REACH[Prefs.value(&"forest")]
+
+
+## Расставить рубежи подробностей и теней заново.
+func _tune() -> void:
+	for lod: int in _mats:
+		for m: ShaderMaterial in _mats[lod]:
+			m.set_shader_parameter(&"show", _show(lod))
+	for n in _nodes:
+		_range(n[0], n[1], n[2])
+
+
+func _range(node: MultiMeshInstance3D, lod: int, radius: float) -> void:
+	node.visibility_range_end = (SHADOW[Prefs.value(&"shadows")] if lod == 3 else _step(lod)) + radius
+	node.visibility_range_begin = maxf(_step(lod - 1) * (1.0 - BLEND) - radius, 0.0) if lod > _lods[0] and lod < 3 else 0.0
 
 
 func _batch(mesh: Mesh, data: PackedFloat32Array) -> MultiMeshInstance3D:
@@ -91,11 +117,10 @@ func _models(rows: Dictionary) -> void:
 			var radius := _radius(data) + 9.0
 			if lod == 3:
 				node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-				node.visibility_range_end = SHADOW + radius
 			else:
 				node.layers = Mirror.DETAIL
-				node.visibility_range_end = STEPS[lod] + radius
-				node.visibility_range_begin = maxf(STEPS[lod - 1] * (1.0 - BLEND) - radius, 0.0) if lod > _lods[0] else 0.0
+			_range(node, lod, radius)
+			_nodes.append([node, lod, radius])
 			add_child(node)
 
 

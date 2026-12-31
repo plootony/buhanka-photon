@@ -1,5 +1,5 @@
 extends Control
-## График времени кадра (F3), слева внизу. Скрытый не стоит ничего: ни _process, ни измерений.
+## График времени кадра (F3), слева внизу, а в меню — справа. Скрытый не стоит ничего: ни _process, ни измерений.
 ## Столбики рисует шейдер по картинке в одну строку: столбик — кусочек времени STEP, в нём худший кадр из попавших.
 ## Надписи — один _draw два раза в секунду.
 
@@ -58,11 +58,11 @@ var _view: RID
 func _ready() -> void:
 	process_mode = PROCESS_MODE_ALWAYS
 	mouse_filter = MOUSE_FILTER_IGNORE
-	set_anchors_and_offsets_preset(PRESET_BOTTOM_LEFT)
-	offset_left = 14.0
-	offset_right = offset_left + BOX.x
+	anchor_top = 1.0
+	anchor_bottom = 1.0
 	offset_bottom = -38.0 # ниже строка клавиш
 	offset_top = offset_bottom - BOX.y
+	to_side(false)
 	_times.resize(KEEP)
 	_picture = ImageTexture.create_from_image(_row)
 	_back.bg_color = Color(0.035, 0.04, 0.045, 0.80)
@@ -80,6 +80,14 @@ func _ready() -> void:
 	add_child(bars)
 	_view = get_viewport().get_viewport_rid()
 	_show(_open)
+
+
+## В меню график справа: слева столбик меню.
+func to_side(right: bool) -> void:
+	anchor_left = float(right)
+	anchor_right = anchor_left
+	offset_left = -14.0 - BOX.x if right else 14.0
+	offset_right = offset_left + BOX.x
 
 
 func _exit_tree() -> void:

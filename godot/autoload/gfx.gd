@@ -28,14 +28,24 @@ const ULTRA := {
 	"rendering/lights_and_shadows/positional_shadow/atlas_16_bits": false,  # иначе в свете фар по асфальту бежит рябь
 }
 
+## Ручка «Тени»: во сколько раз больше карта солнца, во сколько дальше тени, сколько проб на мягкий край. Средние — как в ULTRA.
+const SHADOWS: Array[Dictionary] = [
+	{size = 0.5, far = 0.7, soft = RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW},
+	{size = 1.0, far = 1.0, soft = RenderingServer.SHADOW_QUALITY_SOFT_LOW},
+	{size = 2.0, far = 1.4, soft = RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM},
+]
+const SUN_FAR := 140.0 ## Докуда тени на полигоне, м. У дороги свои: mood/atmosphere.gd
+
 var ultra: bool = ProjectSettings.get_setting("graphics/ultra", false) ## Известно сразу, а не в _ready: главная сцена создаётся раньше него
 
 var _models := {} ## Имя файла → полная модель. Все сразу в памяти, чтобы машина не подвисала при появлении
+var _sun: DirectionalLight3D ## Солнце полигона
 
 
 func _ready() -> void:
 	if ultra and DisplayServer.get_name() != "headless" and ProjectSettings.get_setting("graphics/ultra_version", 1) != ULTRA["graphics/ultra_version"]:
 		_refresh()
+	Prefs.changed.connect(_tune)
 	if ultra and has_full_models():
 		# Не load_threaded_request: у моделей общие материалы, и потоки загрузчика Godot изредка ждали друг друга вечно. Да и быстрее не было
 		for file in ResourceLoader.list_directory(FULL_MODELS):
@@ -107,7 +117,8 @@ func setup_world(env: Environment, sun: DirectionalLight3D) -> void:
 	sun.light_angular_distance = 0.5  # край тени размывается с расстоянием, как у настоящего солнца
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_blend_splits = true
-	sun.directional_shadow_max_distance = 140.0
+	_sun = sun
+	_sun.directional_shadow_max_distance = SUN_FAR * shadows().far
 	env.ssao_enabled = true
 	env.ssao_radius = 0.6
 	env.ssao_intensity = 1.2
@@ -122,6 +133,24 @@ func setup_world(env: Environment, sun: DirectionalLight3D) -> void:
 	env.fog_density = 0.0006
 	env.fog_light_color = Color(0.72, 0.77, 0.8)
 	env.fog_sky_affect = 0.0
+
+
+func shadows() -> Dictionary:
+	return SHADOWS[Prefs.value(&"shadows")]
+
+
+## Карта теней солнца; sharp — вдвое подробнее, для ясного дня.
+func size_shadows(sharp := false) -> void:
+	RenderingServer.directional_shadow_atlas_set_size(roundi(ULTRA["rendering/lights_and_shadows/directional_shadow/size"] * shadows().size) * (2 if sharp else 1), true)
+
+
+func _tune(key: StringName) -> void:
+	if key != &"shadows" or not ultra:
+		return
+	size_shadows()
+	RenderingServer.directional_soft_shadow_filter_set_quality(shadows().soft)
+	if is_instance_valid(_sun):
+		_sun.directional_shadow_max_distance = SUN_FAR * shadows().far
 
 
 ## Отражённый свет в салоне полигона (у дороги свет в кабине свой, vehicle/car_lights.gd): с тенями солнце туда почти не попадает, и мотора не видно.

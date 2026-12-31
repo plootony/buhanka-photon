@@ -5,17 +5,17 @@ extends Node3D
 const TILE := 10.0
 const SIDE := 4 ## Через столько плиток узор повторяется
 const PER_SIDE := 34 ## Листьев на сторону плитки
-const REACH := 34.0
 const NEAR := 10.0 ## Дальше сетка попроще
 
 var _sets := {} ## Vector3i(i, j, 0 — вблизи, 1 — подальше) → MultiMesh
 var _tiles := {} ## Vector2i(i, j) → MultiMeshInstance3D
 var _bounds := {} ## Vector2i участка SIDE × SIDE плиток → Vector2 (низ, верх) или Vector2.ZERO — пусто
 var _last := Vector3.INF
-var _material: Material
+var _reach := 34.0
+var _material: ShaderMaterial
 
 
-func _init(material: Material, near: Mesh, far: Mesh) -> void:
+func _init(material: ShaderMaterial, near: Mesh, far: Mesh) -> void:
 	_material = material
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	var rng := RandomNumberGenerator.new()
@@ -50,6 +50,13 @@ func _init(material: Material, near: Mesh, far: Mesh) -> void:
 		_sets[Vector3i(k % SIDE, k / SIDE, 1)] = Gfx.batch(far, buf)
 
 
+## Другая дальность. Лист съёживается к ней сам, см. leaf.gdshader.
+func spread(new_reach: float) -> void:
+	_reach = new_reach
+	_material.set_shader_parameter(&"reach", _reach)
+	_last = Vector3.INF
+
+
 ## Расставить плитки вокруг точки. Дёшево: работает, только когда камера сдвинулась на метр.
 func follow(eye: Vector3) -> void:
 	if eye.distance_squared_to(_last) < 1.0:
@@ -57,13 +64,13 @@ func follow(eye: Vector3) -> void:
 	_last = eye
 	var live := {}
 	var at := Vector2(eye.x, eye.z)
-	for j in range(floori((at.y - REACH) / TILE), floori((at.y + REACH) / TILE) + 1):
-		for i in range(floori((at.x - REACH) / TILE), floori((at.x + REACH) / TILE) + 1):
+	for j in range(floori((at.y - _reach) / TILE), floori((at.y + _reach) / TILE) + 1):
+		for i in range(floori((at.x - _reach) / TILE), floori((at.x + _reach) / TILE) + 1):
 			var key := Vector2i(i, j)
 			var from := Vector2(key) * TILE
 			var d := at.distance_to(at.clamp(from, from + Vector2(TILE, TILE)))
 			var y := _height(Vector2i((Vector2(key) / SIDE).floor()))
-			if d >= REACH or y == Vector2.ZERO:
+			if d >= _reach or y == Vector2.ZERO:
 				continue
 			live[key] = true
 			var node: MultiMeshInstance3D = _tiles.get(key)

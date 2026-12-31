@@ -7,12 +7,14 @@ const PART := 10.0 ## Узор плитки собран из участков �
 const SIDE := 4
 const TILE := PART * SIDE
 const PER_SIDE := 27 ## Пучков на сторону участка
-const REACH := 190.0
 const GROUP := 64 ## Пучков в одной группе grass_pick.glsl
-const JOBS := 8192
+const JOBS := 16384
 ## Подробности: [с какого расстояния, сетка, сколько пучков вмещает]. Сетка чаще меняется, чем в файлах: лишние травинки обрезаны.
 const STEPS: Array[Array] = [[0.0, 0, 6000], [8.5, 0, 6000], [11.5, 1, 24000], [28.0, 1, 24000], [33.0, 1, 24000], [39.0, 2, 90000]]
 
+var reach := 190.0 ## Докуда растёт
+var thick := 1.0 ## Густота вблизи, доля узора
+var full := 20.0 ## Докуда она такая, дальше редеет
 var _sight: Vector4
 var _bounds := {} ## Vector2i плитки → есть ли там суша
 var _last := Vector3.INF
@@ -104,6 +106,14 @@ func _trim(mesh: ArrayMesh, d: float) -> ArrayMesh:
 	return out
 
 
+## Другая густота и дальность.
+func grow(new_thick: float, new_full: float, new_reach: float) -> void:
+	thick = new_thick
+	full = new_full
+	reach = new_reach
+	_last = Vector3.INF
+
+
 ## Каждый кадр, после камеры.
 func follow(camera: Camera3D) -> void:
 	if not is_visible_in_tree() or not RenderingServer.get_rendering_device(): # без экрана отбирать нечем и незачем
@@ -115,9 +125,9 @@ func follow(camera: Camera3D) -> void:
 		_list_jobs(Vector2(eye.x, eye.z))
 	var r := Land.rect()
 	var town := Town.RECT
-	var p := PackedFloat32Array([eye.x, eye.y, eye.z, REACH, r.position.x, r.position.y, r.size.x, r.size.y,
+	var p := PackedFloat32Array([eye.x, eye.y, eye.z, reach, r.position.x, r.position.y, r.size.x, r.size.y,
 			town.x, town.y, town.z, town.w, _sight.x, _sight.y, _sight.z, _sight.w,
-			Land.LOT.position.x, Land.LOT.position.y, Land.LOT.size.x, Land.LOT.size.y])
+			Land.LOT.position.x, Land.LOT.position.y, Land.LOT.size.x, Land.LOT.size.y, full, thick, 0.0, 0.0])
 	var planes := camera.get_frustum()
 	for i: int in [0, 2, 3, 4, 5]: # без дальней
 		p.append_array([planes[i].normal.x, planes[i].normal.y, planes[i].normal.z, planes[i].d])
@@ -130,13 +140,13 @@ func follow(camera: Camera3D) -> void:
 func _list_jobs(at: Vector2) -> void:
 	_jobs.clear()
 	var n := _pattern.size() / 4
-	for j in range(floori((at.y - REACH) / TILE), floori((at.y + REACH) / TILE) + 1):
-		for i in range(floori((at.x - REACH) / TILE), floori((at.x + REACH) / TILE) + 1):
+	for j in range(floori((at.y - reach) / TILE), floori((at.y + reach) / TILE) + 1):
+		for i in range(floori((at.x - reach) / TILE), floori((at.x + reach) / TILE) + 1):
 			var from := Vector2(i, j) * TILE
 			var d := maxf(at.distance_to(at.clamp(from, from + Vector2(TILE, TILE))) - 1.0, 0.0)
-			if d > REACH or not _grows(Vector2i(i, j)):
+			if d > reach or not _grows(Vector2i(i, j)):
 				continue
-			var count := mini(ceili(n * minf(1.0, pow(20.0 / maxf(d, 20.0), 1.05)) * (1.0 - smoothstep(REACH * 0.6, REACH, d))) + SIDE * SIDE, n)
+			var count := mini(ceili(n * thick * minf(1.0, pow(full / maxf(d, full), 1.05)) * (1.0 - smoothstep(reach * 0.6, reach, d))) + SIDE * SIDE, n)
 			for k in range(0, count, GROUP):
 				_jobs.append_array([from.x, from.y, k, mini(GROUP, count - k)])
 	if _jobs.size() > JOBS * 4:
@@ -163,7 +173,7 @@ func _start() -> void:
 	var bytes := _pattern.to_byte_array()
 	var pattern := _rd.storage_buffer_create(bytes.size(), bytes)
 	_job_buffer = _rd.storage_buffer_create(JOBS * 16)
-	_params = _rd.storage_buffer_create((10 + STEPS.size()) * 16)
+	_params = _rd.storage_buffer_create((11 + STEPS.size()) * 16)
 	var smooth := RDSamplerState.new()
 	smooth.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
 	smooth.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR

@@ -11,8 +11,10 @@ const WORN: Array[String] = ["BodyCoat", "BodyBay", "BodyPaint", "BodyGlossBlack
 const PAINTED: Array[String] = ["BodyCoat", "BodyBay"] ## Краска кузова: под ней грунт, на ней налёт. Баллончиком красят её и диски
 ## Заводская краска: в .glb она ещё зелёная. В ultra кузов и двери красит paint.gdshader, цвет у них один
 const PAINT := {"BodyCoat": Color(0.325, 0.075, 0.125), "BodyPaint": Color(0.325, 0.075, 0.125), "BodyBay": Color(0.22, 0.055, 0.115), "CabinPaint": Color(0.20, 0.055, 0.115)}
-## Полные материалы, правленные руками. Все, что на своих шейдерах (paint, glass, lamp…), тоже свои: их пересборка не трогает.
+## Материалы, правленные руками, и все, что на своих шейдерах (paint, glass, lamp…): их пересборка не трогает ни в полной модели, ни в лёгкой.
 const OWN: Array[String] = ["BodyBay", "Amber", "Red", "Lamp", "LampReflector", "LampRuby", "ReverseInside", "TailInside", "CabinNeedle"]
+## Настоящая погрешность упрощённой обшивки полного кузова, м. Godot пишет 0,8 мм: треугольник поперёк угла ниши бака лежит в плоскости борта и ошибкой не считается, и угол срезало уже в метре от машины
+const COAT_ERROR := 0.0102
 const FULL_WEAR := {"BodyCoat": "paint", "BodyPaint": "paint", "BodyGlossBlack": "shiny"} ## Под каким износом в ultra лежит эмаль и глянец, который отражает мир
 
 
@@ -69,12 +71,16 @@ func _extract(dir: String, file: String) -> void:
 				if m.normal_texture == null:  # потато-сборка: только цвет
 					m.ao_enabled = false
 					m.ao_texture = null
-				if not (dir == DIRS[1] and ResourceLoader.exists(path) and (key in OWN or load(path) is ShaderMaterial)):
+				if not (ResourceLoader.exists(path) and (key in OWN or load(path) is ShaderMaterial)):
 					ResourceSaver.save(m, path)
 				mats[key] = load(path)
 				plain[key] = m
 			mesh.surface_set_material(s, mats[key])
 			wear.append(_wear(dir, file, plain[key], mesh.surface_get_format(s) & Mesh.ARRAY_FORMAT_TEX_UV2, worn) if key in WORN else null)
+		if mi.name == &"Body" and dir == DIRS[1]:
+			for s in mesh.get_surface_count():
+				if mesh.surface_get_material(s) == mats.get("BodyCoat"):
+					_coarse(mesh, s, COAT_ERROR)
 		if wear.any(func(m: Material) -> bool: return m != null):
 			mesh.set_meta(&"wear", wear)
 			mesh.set_meta(&"at", mi.position)
@@ -82,6 +88,16 @@ func _extract(dir: String, file: String) -> void:
 		var err := ResourceSaver.save(mesh, out)
 		print(out, " err=", err, " aabb=", mesh.get_aabb())
 	root.free()
+
+
+## Упрощённые уровни поверхности s — не ближе, чем разрешает погрешность least, м.
+func _coarse(mesh: ArrayMesh, s: int, least: float) -> void:
+	var surfaces: Array = mesh.get("_surfaces")
+	var lods: Array = surfaces[s].get("lods", [])
+	for k in range(0, lods.size(), 2):
+		lods[k] = maxf(lods[k], least + k * 0.0001) # уровни идут по возрастанию
+	surfaces[s]["lods"] = lods
+	mesh.set("_surfaces", surfaces)
 
 
 ## Материал износа: повторяет обычный и поверх показывает ржавчину, царапины и пятна (vehicle/wear.gdshaderinc).

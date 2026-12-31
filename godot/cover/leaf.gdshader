@@ -5,7 +5,7 @@ render_mode cull_disabled, skip_vertex_transform;
 
 uniform sampler2D leaves : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform bool carpet = true;
-uniform float reach = 34.0; // у ковра — carpet.gd: REACH
+uniform float reach = 34.0; // у ковра — carpet.gd: spread
 // Карты нужны только ковру
 uniform sampler2D height_map : filter_linear, repeat_disable;
 uniform sampler2D mask_map : filter_linear, repeat_disable;

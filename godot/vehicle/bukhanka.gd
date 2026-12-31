@@ -216,6 +216,7 @@ func _ready() -> void:
 		_door_base.append((doors.get_child(i) as Node3D).transform)
 	_belt_material.shader = preload("res://vehicle/belt.gdshader")
 	belt.material_override = _belt_material
+	$Shine.process_mode = PROCESS_MODE_ALWAYS # ручка отражений видна и на паузе
 	Gfx.upgrade(self)
 	if Gfx.ultra:
 		_dress()
@@ -1681,9 +1682,10 @@ func _driver_input() -> Vector3:
 	return Vector3(_pedals(), turn, Input.get_action_strength(&"handbrake"))
 
 
-## Клавиши заняты свободной камерой: машина катится сама.
+## Клавиши заняты свободной камерой или меню: машина катится сама.
 func _keys_taken() -> bool:
-	return is_instance_valid(Net.local_player) and Net.local_player is NetPlayer and Net.local_player.free_camera
+	var me := Net.local_player as NetPlayer if is_instance_valid(Net.local_player) else null
+	return me != null and (me.free_camera or me.in_menu())
 
 
 ## W без Shift — не полный газ, с Ctrl — ползучий.

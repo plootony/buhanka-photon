@@ -5,8 +5,8 @@ extends Node
 
 signal session_started
 signal session_failed(reason: String)
+signal session_lost ## Связь пропала посреди игры
 
-const KEY_NAMES := {KEY_SPACE: "Пробел", KEY_COMMA: ",", KEY_PERIOD: "."} ## Остальные подписывает Godot
 const MAX_PLAYERS := 4
 const LOCAL_ID := 1 ## Номер игрока в локальном тесте
 
@@ -25,13 +25,16 @@ var offline := false            # локальный тест: один игро
 var local_player: Node = null  # свой персонаж, его выставляет player.gd
 
 var _room_name := ""
+var _status := 0 ## Fusion.STATUS_*, как сообщил сам Fusion
+var _online := false ## Подключаемся к комнате или уже в ней: сами просили
+var _playing := false ## Уже в ней
 
 
 func _ready() -> void:
-	_setup_input()
 	Fusion.connected_to_photon.connect(_on_connected)
 	Fusion.room_joined.connect(_on_room_joined)
 	Fusion.connection_failed.connect(_on_connection_failed)
+	Fusion.connection_status_changed.connect(_on_status)
 
 
 func start(room_name: String, nick: String) -> void:
@@ -40,6 +43,9 @@ func start(room_name: String, nick: String) -> void:
 		return
 	nickname = nick if nick != "" else "Игрок"
 	_room_name = room_name
+	_online = true
+	_playing = false
+	_status = Fusion.STATUS_CONNECTING_TO_PHOTON # сам Fusion скажет об этом кадром позже
 	# user_id должен быть уникальным, ник может совпадать.
 	Fusion.connect_to_photon("%s_%d" % [nickname, randi() % 1000000])
 
@@ -49,6 +55,22 @@ func start_local(nick: String) -> void:
 	offline = true
 	nickname = nick if nick != "" else "Игрок"
 	session_started.emit()
+
+
+## Выйти из игры или бросить подключение. Ждёт, пока Fusion отключится: раньше заново не войти.
+func stop() -> void:
+	_online = false
+	offline = false
+	local_player = null
+	if _status == Fusion.STATUS_DISCONNECTED:
+		return
+	if Fusion.is_in_room():
+		Fusion.leave_room()
+	Fusion.disconnect_from_photon()
+	var until := Time.get_ticks_msec() + 3000 # после ошибки Fusion может и не ответить
+	while _status != Fusion.STATUS_DISCONNECTED and Time.get_ticks_msec() < until: # get_connection_status() говорит «отключено» раньше, чем это правда
+		await get_tree().process_frame
+	await get_tree().create_timer(0.2).timeout # подключение сразу после отключения Fusion молча теряет
 
 
 ## Номер игрока в комнате (0 — ещё не в комнате).
@@ -103,7 +125,7 @@ func vehicle_by_id(id: int) -> Node:
 
 
 func _on_connected(_a = null) -> void:
-	if offline:
+	if not _online:
 		return
 	var options := FusionRoomOptions.new()
 	options.max_players = MAX_PLAYERS
@@ -111,80 +133,31 @@ func _on_connected(_a = null) -> void:
 
 
 func _on_room_joined(_a = null, _b = null) -> void:
-	if not offline:
+	if _online:
+		_playing = true
 		session_started.emit()
 
 
 func _on_connection_failed(error: String) -> void:
-	session_failed.emit(error)
+	_fail("нет связи с сервером, проверьте интернет" if error.begins_with("Connection error") else error)
 
 
-func _setup_input() -> void:
-	_bind(&"move_forward", KEY_W)
-	_bind(&"move_back", KEY_S)
-	_bind(&"move_left", KEY_A)
-	_bind(&"move_right", KEY_D)
-	_bind(&"jump", KEY_SPACE)
-	_bind(&"sprint", KEY_SHIFT)
-	_bind(&"crouch", KEY_C)  # пешком; за рулём та же C — блокировка
-	_bind(&"view", KEY_V)
-	_bind(&"free_camera", KEY_B)
-	_bind(&"grade", KEY_F1)  # панель цвета и времени суток, только на дороге
-	_bind(&"fps", KEY_F3)  # график времени кадра, работает везде, см. game/fps_graph.gd
-	_bind(&"help", KEY_TAB)  # удержать — все клавиши на экране
-	_bind(&"sound", KEY_P)  # работает и в меню, см. game/hud.gd; N занята камерой бота
-	# Действия: что именно делает клавиша, решает взгляд, см. interaction/action_hold.gd
-	_bind(&"use", KEY_F)
-	_bind_mouse(&"hands", MOUSE_BUTTON_LEFT)
-	_bind(&"extra", KEY_R)
-	_bind(&"drop", KEY_G)
-	# Машина: читаются только когда сидишь за рулём. С действиями не пересекаются.
-	_bind(&"throttle", KEY_W)
-	_bind(&"brake_reverse", KEY_S)
-	_bind(&"steer_left", KEY_A)
-	_bind(&"steer_right", KEY_D)
-	_bind(&"handbrake", KEY_SPACE)
-	_bind(&"boost", KEY_SHIFT)
-	_bind(&"crawl", KEY_CTRL)
-	_bind(&"gear_down", KEY_Q)
-	_bind(&"gear_up", KEY_E)
-	_bind(&"toggle_4wd", KEY_Z)
-	_bind(&"toggle_low", KEY_X)
-	_bind(&"toggle_lock", KEY_C)
-	_bind(&"lights", KEY_L)
-	_bind(&"high_beam", KEY_K)
-	_bind(&"turn_left", KEY_COMMA)
-	_bind(&"turn_right", KEY_PERIOD)
-	_bind(&"hazard", KEY_H)
-	_bind(&"respawn", KEY_T)
-	_bind(&"reset_mud", KEY_M)
+func _on_status(status: int) -> void:
+	_status = status
+	if status in [Fusion.STATUS_DISCONNECTED, Fusion.STATUS_ERROR]:
+		_fail.call_deferred("нет связи с сервером") # если Fusion назовёт причину сам, она придёт раньше
 
 
-func _bind(action: StringName, key: Key) -> void:
-	var ev := InputEventKey.new()
-	ev.physical_keycode = key
-	_add_event(action, ev)
-
-
-func _bind_mouse(action: StringName, button: MouseButton) -> void:
-	var ev := InputEventMouseButton.new()
-	ev.button_index = button
-	_add_event(action, ev)
-
-
-func _add_event(action: StringName, ev: InputEvent) -> void:
-	if not InputMap.has_action(action):
-		InputMap.add_action(action)
-	InputMap.action_add_event(action, ev)
-
-
-## Как подписать клавишу действия в подсказке.
-func key_name(action: StringName) -> String:
-	var ev: InputEvent = InputMap.action_get_events(action)[0]
-	if ev is InputEventMouseButton:
-		return "ЛКМ"
-	var key := (ev as InputEventKey).physical_keycode
-	return KEY_NAMES[key] if KEY_NAMES.has(key) else OS.get_keycode_string(key)
+## Связь оборвалась не по нашей просьбе.
+func _fail(reason: String) -> void:
+	if not _online:
+		return
+	_online = false
+	if _playing:
+		session_lost.emit()
+		return
+	await stop()
+	session_failed.emit(reason)
 
 
 ## Подождать после получения владения, прежде чем менять сетевые поля.

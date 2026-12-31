@@ -7,6 +7,7 @@ const STEPS: Array[float] = [0.0, 15.0, 50.0, 110.0]
 
 var cell: float
 var reach: float
+var share := 1.0 ## Во сколько раз ближе всё это пропадает
 var layers := 1
 var shadow_to := 60.0 ## Дальше теней нет
 
@@ -50,6 +51,11 @@ func build(kinds: Array) -> void:
 	_items.clear()
 
 
+## Перебрать ячейки в следующем кадре, даже если камера стоит.
+func refresh() -> void:
+	_last = Vector3.INF
+
+
 func follow(eye: Vector3) -> void:
 	if eye.distance_squared_to(_last) < 4.0:
 		return
@@ -58,15 +64,15 @@ func follow(eye: Vector3) -> void:
 	for c: Array in _cells:
 		var d := at.distance_to(at.clamp(c[0], c[1]))
 		var node: MultiMeshInstance3D = c[2]
-		node.visible = d < reach
-		if d >= reach:
+		node.visible = d < reach * share
+		if not node.visible:
 			continue
 		var sets: Array[MultiMesh] = c[3]
 		var l := mini(maxi(0 if Gfx.ultra else 1, 3 if d >= STEPS[3] else 2 if d >= STEPS[2] else 1 if d >= STEPS[1] else 0), sets.size() - 1)
 		if node.multimesh != sets[l]:
 			node.multimesh = sets[l]
 		var light: bool = l == 0 and c[4] != null
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if d < shadow_to and not light else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if d < shadow_to * share and not light else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if light and node.get_child_count() == 0:
 			var dark := MultiMeshInstance3D.new()
 			dark.multimesh = sets[1]

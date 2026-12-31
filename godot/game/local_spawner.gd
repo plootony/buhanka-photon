@@ -30,17 +30,24 @@ func spawn(scene: PackedScene) -> Node:
 	if scene not in _scenes:
 		push_error("Сцена не зарегистрирована в спавнере: %s" % scene.resource_path)  # в сети она бы тоже не появилась
 		return null
-	var node := scene.instantiate()
-	# До добавления в дерево: в _ready объект уже берёт sync и подписывается на его сигналы.
+	var node := localize(scene.instantiate())
+	get_parent().add_child(node, true)
+	# Место и поля задают сразу после spawn(), поэтому сообщаем о появлении чуть позже.
+	node.get_node(SYNC).announce.call_deferred()
+	return node
+
+
+## Заменить сеть у объекта. До добавления в дерево: в _ready объект уже берёт sync и подписывается на его сигналы.
+static func localize(node: Node) -> Node:
 	var old := node.get_node(SYNC)
 	var sync := LocalSync.new()
 	sync.name = old.name
 	node.remove_child(old)
+	old.owner = null
+	# Удалить его, ни разу не побывавшего в дереве, нельзя: Fusion 3.0.0 о нём помнит, и первый же объект по сети роняет игру
+	Net.add_child(old)
 	old.free()
 	node.add_child(sync)
-	get_parent().add_child(node, true)
-	# Место и поля задают сразу после spawn(), поэтому сообщаем о появлении чуть позже.
-	sync.announce.call_deferred()
 	return node
 
 

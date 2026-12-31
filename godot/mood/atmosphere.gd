@@ -177,6 +177,8 @@ func _ready() -> void:
 		_make_land_map()
 		env_node.compositor = Compositor.new()
 		env_node.compositor.compositor_effects = [lens]
+		_reach_shadows()
+		Prefs.changed.connect(_tune)
 	else:
 		_simplify()
 	Mood.changed.connect(_apply)
@@ -338,11 +340,22 @@ func _sharpen(on: bool) -> void:
 	if on == _sharp or not Gfx.ultra:
 		return
 	_sharp = on
-	RenderingServer.directional_shadow_atlas_set_size(4096 if on else Gfx.ULTRA["rendering/lights_and_shadows/directional_shadow/size"], true)
+	Gfx.size_shadows(on)
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if on else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_blend_splits = on
-	sun.directional_shadow_max_distance = 170.0 if on else 130.0
 	sun.light_angular_distance = 0.25 if on else 0.8
+	_reach_shadows()
+
+
+func _reach_shadows() -> void:
+	sun.directional_shadow_max_distance = (170.0 if _sharp else 130.0) * Gfx.shadows().far
+
+
+## Ручка «Тени» действует и в ясный день, и в пасмурный.
+func _tune(key: StringName) -> void:
+	if key == &"shadows":
+		Gfx.size_shadows(_sharp)
+		_reach_shadows()
 
 
 func _process(delta: float) -> void:

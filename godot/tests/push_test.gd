@@ -68,8 +68,8 @@ func _start() -> void:
 	_strip(Vector2(100, 1000))
 	main = load("res://game/polygon.tscn").instantiate()
 	add_child(main)
-	main.look_pick.select(LookRoll.Mode.PERFECT)  # без заметок об износе, их проверяет look_test
-	(main.get_node(^"HUD/Menu/Local") as Button).pressed.emit()
+	Prefs.note(&"look", LookRoll.Mode.PERFECT)  # без заметок об износе, их проверяет look_test
+	main.menu.play_alone()
 	await _ticks(5)
 	bus = get_tree().get_first_node_in_group(&"vehicles") as Bukhanka
 	me = Net.local_player as NetPlayer

@@ -8,6 +8,7 @@ const WALL := 20.0 ## Длина куска стены, м
 const GRID := 32 ## Клеток на сторону плитки любого размера
 const TEXTURES := {grass = "sod", litter = "dry_decay_leaves", moss = "forest_leaves_02", mud = "mud_forest", dirt = "stony_dirt_path", asphalt = "asphalt_02", patch = "worn_asphalt"}
 
+const MIRRORS: Array[float] = [0.0, 0.5, 1.0] ## Ручка «В лужах и озере»: какая доля подробности зеркал, ноль — одно небо
 var _ground := _material("ground")
 var _road := _material("road")
 var _water := _material("water")
@@ -61,11 +62,14 @@ func _process(delta: float) -> void:
 	var p := t.origin
 	_road_mirror.plane = Plane(t.basis.y, p + Vector3.UP * 0.02)
 	# Нужно только лужам: нет их впереди в кадре — зеркало гаснет
-	var on := _pool_ahead(camera) and Vector2(p.x - look.x, p.z - look.z).length() < 45.0
+	var share := MIRRORS[Prefs.value(&"water")]
+	_road_mirror.share = share
+	_lake_mirror.share = share
+	var on := share > 0.0 and _pool_ahead(camera) and Vector2(p.x - look.x, p.z - look.z).length() < 45.0
 	_road_mirror.strength = move_toward(_road_mirror.strength, float(on), delta * 3.0)
 	# Озеро зеркалит, только когда вода рядом: вдали хватает неба
 	var c := camera.global_position
-	_lake_mirror.strength = 1.0 - smoothstep(45.0, 62.0, Land.shore_distance(c.x, c.z))
+	_lake_mirror.strength = 1.0 - smoothstep(45.0, 62.0, Land.shore_distance(c.x, c.z)) if share > 0.0 else 0.0
 
 
 ## Видна ли лужа ближе 100 м.

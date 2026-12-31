@@ -427,7 +427,8 @@ func _sound_key() -> void:
 	await _wait(0.1)
 	var hud := main.get_node(^"HUD")
 	check("Звук включён, клавиша подписана в меню", not AudioServer.is_bus_mute(0) and hud.keys_label.text == "F3 график fps   P звук", hud.keys_label.text)
-	var nick: LineEdit = main.nick_edit
+	main.menu.open(&"online")
+	var nick: LineEdit = main.menu._rows[&"nick"].edit_box()
 	nick.clear()
 	nick.grab_focus()
 	nick.edit()
@@ -437,7 +438,7 @@ func _sound_key() -> void:
 	nick.release_focus()
 	_tap(KEY_P)
 	check("P в меню: выключен, с заметкой", AudioServer.is_bus_mute(0) and hud.toast_label.text == "Звук выключен")
-	(main.get_node(^"HUD/Menu/Local") as Button).pressed.emit()
+	main.menu.play_alone()
 	await _wait(0.2)
 	check("В игре остался выключен, подсказка на месте", AudioServer.is_bus_mute(0) and hud.keys_label.text.ends_with("P звук"), hud.keys_label.text)
 	_tap(KEY_P)
