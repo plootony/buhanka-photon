@@ -1,6 +1,8 @@
 """Делает из MODELS/Ch36_nonPBR.fbx (Mixamo) персонажа для игры.
 
   blender -b --factory-startup -P tools/build_mannequin.py -- potato | full
+
+В игре — potato, сглаженный godot/player/build/smooth.py и одетый dress.gd рядом с ним.
 """
 import bpy, sys, os
 

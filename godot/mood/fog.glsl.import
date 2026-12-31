@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://ctvd333fgs671"
+path="res://.godot/imported/fog.glsl-59b7244bb9a7ab52fd478dd6d96b1bab.res"
+
+[deps]
+
+source_file="res://mood/fog.glsl"
+dest_files=["res://.godot/imported/fog.glsl-59b7244bb9a7ab52fd478dd6d96b1bab.res"]
+
+[params]
+

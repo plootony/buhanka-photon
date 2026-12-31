@@ -1,5 +1,5 @@
 {"kind": "young", "layers": {"bark": "spruce_bark", "leaf": "spruce_needles"}, "triangles": [2400, 700],
  "common": {},
  "variants": [
-  {"narrow": 0.45, "species": "Norway Spruce", "seed": 77, "height": 2.2, "radius": 0.035, "start": 0.05, "spread": 0.17, "branches": 22, "forks": 4, "density": 1.2, "leafSize": 0.5, "leaf": "#33452f", "tips": "#5f6b45"},
+  {"triangles": [6000, 1000], "narrow": 0.45, "species": "Norway Spruce", "seed": 77, "height": 2.2, "radius": 0.035, "start": 0.05, "spread": 0.17, "branches": 34, "forks": 4, "density": 1.5, "leafSize": 1.0, "leaf": "#33452f", "tips": "#5f6b45", "tint": {"leaf": [1.2, 1.2, 1.15]}},
   {"species": "Silver Birch", "habit": "winter", "seed": 310, "height": 2.8, "radius": 0.025, "start": 0.2, "spread": 0.16, "branches": 14, "forks": 4, "bark": "#8a7466", "layers": {"bark": "bush_bark"}, "tint": {"bark": [0.6, 0.6, 0.6]}}]}

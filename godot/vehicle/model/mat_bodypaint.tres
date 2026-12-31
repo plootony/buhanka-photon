@@ -4,7 +4,7 @@
 resource_name = "BodyPaint"
 cull_mode = 2
 vertex_color_use_as_albedo = true
-albedo_color = Color(0.2974853, 0.33538884, 0.16007765, 1)
+albedo_color = Color(0.325, 0.075, 0.125, 1)
 roughness = 0.24
 emission_enabled = true
-emission = Color(0.15843955, 0.18139118, 0.07523543, 1)
+emission = Color(0.17577247, 0.040562883, 0.0676048, 0.5408384)

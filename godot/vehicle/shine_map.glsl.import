@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dpwu7took73l4"
+path="res://.godot/imported/shine_map.glsl-01f6b77cc69b52cf9846165a5aca692e.res"
+
+[deps]
+
+source_file="res://vehicle/shine_map.glsl"
+dest_files=["res://.godot/imported/shine_map.glsl-01f6b77cc69b52cf9846165a5aca692e.res"]
+
+[params]
+

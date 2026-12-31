@@ -1,7 +1,7 @@
 extends Node3D
 ## Замеры скорости. Графика — какая выбрана (override.cfg). Мерить, когда компьютер ничем не занят.
 ##   godot --path godot res://world/nature/tools/fps.tscn              лес
-##   godot --path godot res://world/nature/tools/fps.tscn -- polygon   полигон, для сравнения
+##   godot --path godot res://world/nature/tools/fps.tscn -- polygon   то же на поляне полигона
 ##   ... -- ride            только проезд;   ... -- ride noprobe   он же без отражений мира в лаке (ultra)
 ##   ... -- smooth          сколько стоит сглаживание: MSAA и TAA в разных сочетаниях на двух тяжёлых видах
 ## Печатает таблицу для DOCS/Мир/Замеры.md. В столбцах «природа» — разница с тем же видом, где природа спрятана.
@@ -12,7 +12,7 @@ const RIDE := 40.0 / 3.6 ## Скорость проезда, м/с
 const STAND := 0.06 ## Высота корня машины над землёй
 
 var main: Node3D
-var ground: ProvingGround
+var ground: ForestGround
 var bus: Bukhanka
 var cam := Camera3D.new()
 var forest := true
@@ -24,7 +24,7 @@ func _ready() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = 0
 	var from := Time.get_ticks_msec()
-	main = load("res://world/nature/forest_main.tscn" if forest else "res://game/main.tscn").instantiate()
+	main = load("res://game/polygon.tscn").instantiate()
 	add_child(main)
 	print("Видеокарта: %s, графика %s, окно %s" % [RenderingServer.get_video_adapter_name(), "ultra" if Gfx.ultra else "potato", get_window().size])
 	print("Сцена собрана за %.1f с" % ((Time.get_ticks_msec() - from) * 0.001))
@@ -34,8 +34,8 @@ func _ready() -> void:
 func _run() -> void:
 	Net.start_local("")
 	await get_tree().physics_frame
-	ground = main.get_node(^"ProvingGround")
-	_view = ground.get_node_or_null(^"View")
+	ground = main.get_node(^"Ground")
+	_view = ground.get_node(^"View")
 	bus = get_tree().get_first_node_in_group(&"vehicles")
 	Net.local_player.process_mode = Node.PROCESS_MODE_DISABLED
 	bus.set_physics_process(false)
@@ -74,11 +74,12 @@ func _run() -> void:
 	await _measure("вдоль просеки", Vector3(0, 1.7, -9.0), Vector3(0, 1.5, 30.0))
 	await _measure("пешком в гуще", Vector3(16.0, 1.7, -4.0), Vector3(0, 1.0, 0))
 	await _measure("сверху с 30 м", Vector3(0, 30.0, -25.0), Vector3(0, 0, 10.0))
-	if forest:
+	if not forest:
+		await _measure("через всю поляну", Vector3(72.0, 1.7, -80.0), Vector3(-50.0, 0, 60.0))
+	else:
 		await _ride()
 		var used := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)
 		_view.free()
-		ForestPlants.forget()
 		for i in 10:
 			await get_tree().process_frame
 		print("Видеопамяти занимает сам лес: %.0f МБ" % ((used - RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)) / 1048576.0))
@@ -104,9 +105,9 @@ func _thickest() -> float:
 	return best
 
 
-## Поставить машину на дорогу носом к финишу. У корня машины нос смотрит в +Z.
+## Поставить машину на дорогу (или на бетонку полигона) носом к финишу. У корня машины нос смотрит в +Z.
 func _park(z: float) -> void:
-	var x := 0.0
+	var x := ProvingLanes.AT.x
 	var way := Vector3.FORWARD
 	if forest:
 		var road := (ground as ForestGround).road

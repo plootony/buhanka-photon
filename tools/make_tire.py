@@ -6,7 +6,7 @@ tire.png, tire_n.png   цвет и нормали для full, 4096×1024 (0,3 �
 tire_s.png             цвет для potato, 2048×512: рельеф подрисован светлыми кромками, резина ровно-серая (RUBBER_S).
 Где что лежит — tire_map.py. Марку шины не рисуем: чужой товарный знак.
 """
-import math, os, subprocess
+import math, subprocess
 import numpy as np
 import tire_map as M
 from make_trim_face import save, srgb, step

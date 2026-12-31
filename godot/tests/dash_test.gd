@@ -22,33 +22,14 @@ var car: Dry
 func _run() -> void:
 	_conditions()
 	_clutch_power()
-	car = await _dry(true)
+	car = await _car(true, Dry)
 	await _lamps()
 	await _self_check()
 	_screen()
+	await _needle()
 	await _no_power()
 	await _clutch_smoke()
 	await _far_copy()
-	print("ИТОГ: ", "все проверки пройдены" if failed == 0 else "не пройдено: %d" % failed)
-	get_tree().quit(failed)
-
-
-## Стоит на месте и сама ничего не считает: состояние задаёт тест.
-func _dry(mine: bool) -> Dry:
-	var new := (load("res://vehicle/bukhanka.tscn") as PackedScene).instantiate()
-	new.set_script(Dry)
-	var old := new.get_node(^"FusionSharedReplicator")
-	new.remove_child(old)
-	old.free()
-	var sync := Owner.new()
-	sync.mine = mine
-	sync.name = "FusionSharedReplicator"
-	new.add_child(sync)
-	add_child(new)
-	new.set_physics_process(false)
-	(new as Bukhanka).freeze = true
-	await _wait(0.05)
-	return new
 
 
 ## Исправная машина с водителем, мотор работает: не горит ничего.
@@ -163,6 +144,7 @@ func _self_check() -> void:
 ## Пробег копится из сдвига машины, телепорт не считается; экран получает те же числа, что и машина.
 func _screen() -> void:
 	_healthy()
+	car.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF  # двигаем её между шагами физики
 	var shown := func(id: StringName) -> Variant: return car._screen.get_shader_parameter(id)
 	car._animate(0.01)
 	var from := car.trip_km
@@ -178,6 +160,22 @@ func _screen() -> void:
 	check("Экран: топливо, температура, пробег", is_equal_approx(shown.call(&"fuel"), 0.25) and is_equal_approx(shown.call(&"temp"), 0.75)
 			and shown.call(&"odometer") == 847 and shown.call(&"trip") == 12 and shown.call(&"power"))
 	car.trip_km = 0.0
+	car.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_INHERIT
+
+
+## Кадров вдвое больше, чем шагов физики, как на экране 240 Гц.
+func _needle() -> void:
+	_healthy()
+	var ticks := Engine.physics_ticks_per_second
+	Engine.physics_ticks_per_second = 60
+	var from := car.trip_km
+	for i in 180:
+		car.global_position.x += 100.0 / 3.6 / 60.0
+		await get_tree().physics_frame
+	var kmh := (105.0 - rad_to_deg(car.speed_needle.rotation.z)) / 210.0 * 160.0
+	check("Кадров вдвое больше, чем шагов: на спидометре те же 100 км/ч", absf(kmh - 100.0) < 2.0, "%.0f км/ч" % kmh)
+	check("и пробег верный", absf(car.trip_km - from - 100.0 * 3.0 / 3600.0) < 0.002, "%.4f км" % (car.trip_km - from))
+	Engine.physics_ticks_per_second = ticks
 
 
 func _no_power() -> void:
@@ -224,7 +222,7 @@ func _send(far: Dry) -> void:
 
 
 func _far_copy() -> void:
-	var far := await _dry(false)
+	var far := await _car(false, Dry)
 	_healthy()
 	_send(far)
 	await _lit(ALL + CHECKED, "Хозяин завёл мотор: у чужой копии тоже проверка ламп", far)

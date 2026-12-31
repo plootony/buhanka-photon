@@ -28,8 +28,6 @@ func _run() -> void:
 		await _change()
 		await _aim()
 		await _store()
-	print("ИТОГ: ", "все проверки пройдены" if failed == 0 else "не пройдено: %d" % failed)
-	get_tree().quit(failed)
 
 
 # ---------------------------------------------------------------- Расчёт
@@ -74,15 +72,7 @@ func _calc() -> void:
 # ---------------------------------------------------------------- На машине
 
 func _road(deg: float) -> void:
-	var strip := Strip.new()
-	var col := CollisionShape3D.new()
-	col.shape = BoxShape3D.new()
-	(col.shape as BoxShape3D).size = Vector3(60, 1, 6000)
-	strip.add_child(col)
-	strip.rotation.x = deg_to_rad(deg)
-	strip.position = FAR + Vector3(100.0 * hills.size(), 0, 0) + strip.basis * Vector3.DOWN * 0.5
-	add_child(strip)
-	hills[deg] = strip
+	hills[deg] = _strip(Vector2(60, 6000), FAR + Vector3(100.0 * hills.size(), 0, 0), deg)
 
 
 ## Новая машина на дороге с уклоном deg носом вверх, передача включена, мотор работает.
@@ -402,7 +392,7 @@ func _aim() -> void:
 	_take(_cans()[0])
 	bus.request_detach(P.CLUTCH, me.player_id())
 	await _ticks(30)
-	var loose := get_tree().get_nodes_in_group(&"items").filter(func(i: Node) -> bool: return i is CarPart)
+	var loose := get_tree().get_nodes_in_group(&"items").filter(func(i: Node) -> bool: return i is CarPart and i not in _spare)
 	check("Снял с сиденья, руки заняты: диск на полу салона", loose.size() == 1 and loose[0].net_vehicle_id == bus.net_vid
 			and absf(loose[0].net_local_pos.y - loose[0].rest_height(bus)) < 0.01 and me.net_held is Canister, str(loose[0].net_local_pos) if loose else "пусто")
 	for item: Node in loose:
@@ -431,7 +421,7 @@ func _store() -> void:
 	for other: Node3D in main.get_children().filter(func(n: Node) -> bool: return n != stand and (n is PartSource or n is FluidSource)):
 		near = minf(near, stand.position.distance_to(other.position))
 	check("Подставка ни с кем не пересекается", near > 0.45 + 0.36 + 0.2, "до соседней %.2f м" % near)
-	var ground := main.get_node(^"ProvingGround") as ProvingGround
+	var ground := main.get_node(^"Ground") as ForestGround
 	var low := INF
 	var high := -INF
 	for x: float in [-0.45, 0.45]:
@@ -439,4 +429,6 @@ func _store() -> void:
 			var h := ground.height(stand.position.x + x, stand.position.z + z)
 			low = minf(low, h)
 			high = maxf(high, h)
-	check("Стоит на ровном", high - low < 0.02 and absf(high) < 0.02, "%.3f…%.3f м" % [low, high])
+	low -= stand.position.y
+	high -= stand.position.y
+	check("Стоит на ровном, чуть утоплена", high - low < 0.02 and low > 0.01 and high < 0.05, "низ под землёй на %.3f…%.3f м" % [low, high])

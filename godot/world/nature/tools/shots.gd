@@ -16,10 +16,10 @@ func _ready() -> void:
 		only = args.slice(1)
 	DirAccess.make_dir_recursive_absolute(out)
 	var from := Time.get_ticks_msec()
-	main = load("res://world/nature/forest_main.tscn").instantiate()
+	main = load("res://game/polygon.tscn").instantiate()
 	add_child(main)
 	print("Сцена собрана за %d мс" % (Time.get_ticks_msec() - from))
-	ground = main.get_node(^"ProvingGround")
+	ground = main.get_node(^"Ground")
 	_run.call_deferred()
 
 
@@ -53,10 +53,40 @@ func _run() -> void:
 		var at := _nearest(kind)
 		await _spot("low_" + ForestPlants.title(kind, 0).get_slice("_", 0), at + Vector3(2.2, 1.5, 2.8), at + Vector3(0, 0.2, 0))
 	await _spot("above", Vector3(-10, 30, 60), Vector3(-6, 0, 5))
+	await _yard()
 	if bus:
 		var at := bus.global_position
 		await _snap("bus", at + Vector3(4.5, 1.6, -6.0), at + Vector3(0, 1.0, 0))
 	get_tree().quit()
+
+
+## Просека и поляна полигона.
+func _yard() -> void:
+	var spur := ground.spur
+	await _spot("fork", Vector3(-1, 1.7, 80), Vector3(16, 1.5, 79))
+	await _spot("spur", Vector3(24, 1.7, spur.x_at(24)), Vector3(40, 1.3, spur.x_at(40)))
+	await _spot("yard_in", Vector3(72, 1.7, spur.x_at(72)), Vector3(110, 1.0, 60))
+	await _lane("yard_edge", Vector3(-73, 1.7, 20), Vector3(0, 0.5, 0))
+	await _lane("yard_road", Vector3(-0.45, 1.65, 70), Vector3(0, 1.2, 40))
+	await _lane("yard_dirt", Vector3(-38, 1.7, 70), Vector3(-30, 0.0, 40))
+	await _lane("yard_logs", Vector3(-18, 1.5, 37), Vector3(-15.5, 0.0, 31))
+	await _lane("yard_steps", Vector3(-20, 1.7, 22), Vector3(-15, 0.0, 5))
+	await _lane("yard_jump", Vector3(-23, 1.7, -29), Vector3(-16, 0.4, -20))
+	await _lane("yard_hills", Vector3(20, 1.7, 62), Vector3(32, 1.0, 30))
+	await _lane("yard_steep", Vector3(20, 1.7, -30), Vector3(32, 1.0, -48))
+	await _lane("yard_pit", Vector3(52, 2.5, 68), Vector3(63, -0.3, 45))
+	await _lane("yard_slope", Vector3(52, 1.7, 0), Vector3(66, 1.0, -30))
+	await _lane("yard_comb", Vector3(-38, 1.7, 52), Vector3(-31, 0.0, 34))
+	await _lane("yard_top", Vector3(32, 1.7, -50), Vector3(-40, 0.0, 10))
+	await _lane("yard_east", Vector3(-10, 1.7, -20), Vector3(80, 1.0, 10))
+	await _lane("yard_north", Vector3(0, 1.7, -60), Vector3(-60, 3.0, -92))
+	await _lane("yard_above", Vector3(-95, 60, 95), Vector3(5, 0, -5))
+	await _lane("yard_plan", Vector3(0, 130, 40), Vector3(0, 0, 0))
+
+
+## Точки от бетонки полигона.
+func _lane(shot: String, from: Vector3, to: Vector3) -> void:
+	await _spot(shot, from + ProvingLanes.AT, to + ProvingLanes.AT)
 
 
 ## Ближайший к середине дороги предмет этого вида.

@@ -5,9 +5,9 @@
 .godot/
 __pycache__/
 *.tmp
+# Снимки износа: на них виден номер чужой машины, наружу не выкладывать
+/DOCS/Буханка — референсы/Износ/
 # Полные модели для графики ultra: собираются tools/build_*.py -- full
 /godot/vehicle/model_ultra/
-# Старая буханка с Sketchfab в полном качестве, 250 МБ: только на рабочем ПК. Лёгкая — в git, godot/compare/old
-/godot/compare/old_ultra/
 # Выбранная графика, её пишет игра (autoload/gfx.gd)
 /godot/override.cfg

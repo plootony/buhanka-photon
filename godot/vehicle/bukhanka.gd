@@ -32,6 +32,14 @@ const ALL_PARTS := (1 << 20) - 1
 
 ## Агрегаты: по этому порядку идут UNITS, CarPart.UNIT_MESHES, узлы Units и UnitUses. Номер в нём — unit_index().
 const UNIT_PARTS: Array[int] = [Part.ENGINE, Part.RADIATOR, Part.BATTERY, Part.BELT, Part.FUEL_TANK, Part.CLUTCH]
+## Чей износ по порядку лежит в net_looks: съёмные детали как в Part, потом пять частей кузова (PartLook.ZONE_NAMES) и ходовая.
+const LOOK_PARTS: Array[int] = [Part.DOOR_0, Part.DOOR_1, Part.DOOR_2, Part.DOOR_3, Part.DOOR_4,
+	Part.WHEEL_FL, Part.WHEEL_FR, Part.WHEEL_RL, Part.WHEEL_RR,
+	Part.ENGINE, Part.RADIATOR, Part.BATTERY, Part.BELT, Part.FUEL_TANK, Part.COVER, Part.CLUTCH]
+const LOOK_COVER := 14
+const LOOK_BODY := 16
+const LOOK_CHASSIS := 21
+const LOOK_COUNT := 22
 ## По порядку UNIT_PARTS: что снять, чего нет, вес в кг, где лежит в салоне после снятия.
 const UNITS := [
 	["двигатель", "двигателя", 166.0, Vector2(0.0, -1.72)],
@@ -46,7 +54,8 @@ const HOOD := DOOR_COUNT
 ## Дальше в net_doors козырьки водителя и пассажира: бит — козырёк опущен.
 const VISOR := HOOD + 1
 const VISOR_COUNT := 2
-const VISOR_ANGLE := 118.0 ## Поднятый лежит у потолка; в файле модели козырёк опущен
+const VISOR_ANGLE := 79.0 ## Поднятый виден водителю ребром; в файле модели козырёк опущен
+const DOME := VISOR + VISOR_COUNT ## и плафоны салона: бит — включены
 const STOP_ENGINE_KMH := 8.0 ## Быстрее мотор не глушится, как в DayZ
 const REACH := 4.0 ## Дальше от детали игрок до неё не дотянется, м
 const HOOD_ANGLE := 80.0 ## Шарнир сзади, вверх поднимается передний край
@@ -74,6 +83,7 @@ const PUSH_LAG := 1.0 ## Насколько игрок может отстать
 ## Радиусы шкивов коленвала и помпы, м: от них скорость ремня и вентилятора.
 const CRANK_PULLEY := 0.068
 const PUMP_PULLEY := 0.072
+const BELT_LENGTH := 1.0441 ## м, то же в belt.gdshader
 
 ## Дальше от открытой двери до вещей в салоне снаружи не дотянуться, м (от места, куда из неё выходят)
 const SALON_REACH := 1.5
@@ -95,7 +105,7 @@ static var _interior_count := 0
 const CARGO_POS := Vector3(0, 0.83, -0.85)
 @export var cargo := 0.0 ## Груз в салоне, кг (паспортный предел 800)
 @export var person_mass := 75.0 ## Вес одного игрока, кг
-@export var fuel_rate := 10.0 ## Во сколько раз расход больше настоящего: полигон маленький
+@export var fuel_rate := 10.0 ## Во сколько раз расход больше настоящего: карта маленькая
 @onready var seats: Node3D = $Seats
 @onready var doors: Node3D = $Doors
 @onready var mud_effects: Node3D = $MudEffects
@@ -109,11 +119,10 @@ const CARGO_POS := Vector3(0, 0.83, -0.85)
 @onready var filler_uses: Node3D = $FillerUses
 @onready var door_uses: Node3D = $DoorUses
 @onready var stands: Node3D = $Stands
-@onready var wheels: Array[MeshInstance3D] = [$Chassis/Wheel_FL, $Chassis/Wheel_FR, $Chassis/Wheel_RL, $Chassis/Wheel_RR]
 @onready var visors: Array[Node3D] = [$Cab/Visor0, $Cab/Visor1]
-@onready var steering_wheel: Node3D = get_node_or_null(^"Cab/SteeringColumn/SteeringWheel")
+@onready var steering_wheel: Node3D = $Cab/SteeringColumn/SteeringWheel
 ## Стрелка спидометра: 0 км/ч — влево и чуть вниз (105° от вертикали), 160 — вправо и чуть вниз, вся шкала 210°.
-@onready var speed_needle: Node3D = get_node_or_null(^"Cab/SpeedGauge/Needle")
+@onready var speed_needle: Node3D = $Cab/SpeedGauge/Needle
 var _needle_from := Vector3.ZERO  # где машина была кадр назад: у копий других игроков скорости тела нет
 var _needle_kmh := 0.0
 ## Экран щитка (dash_screen.gdshader): столбики топлива и температуры — доли шкалы 0..1, пробег каждый игрок считает сам, как стрелку.
@@ -124,8 +133,7 @@ var temp_bar := 0.0
 var trip_km := 0.0
 @onready var _screen := ($Cab/SpeedGauge/Screen as MeshInstance3D).mesh.surface_get_material(0) as ShaderMaterial
 @onready var dash_lamps: Node3D = $Cab/SpeedGauge
-@onready var gas_pedal: Node3D = get_node_or_null(^"Cab/Pedals/Gas")
-@onready var brake_pedal: Node3D = get_node_or_null(^"Cab/Pedals/Brake")
+@onready var lights: CarLights = $Lights
 
 # --- Реплицируемые свойства (регистрируются в панели FusionSharedReplicator) ---
 ## Номер машины в комнате, по нему на неё ссылаются игроки и предметы.
@@ -155,6 +163,10 @@ var net_pour := 0
 var net_wear := EngineState.new().pack_wear(0.0)
 ## Масло, сцепление и его нагрев, см. EngineState.pack_extra.
 var net_extra := EngineState.new().pack_extra()
+## Износ по порядку LOOK_PARTS, кузова и ходовой, числа PartLook. У снятой детали 0: её износ уехал с ней.
+var net_looks: Array[int] = _no_looks()
+## Переключатели света и поворотников, биты CarLights. Меняет водитель.
+var net_lights := 0
 
 ## Локальный, не сетевой отсек салона.
 var interior: StaticBody3D
@@ -184,34 +196,62 @@ var _pours := []      ## [канистра, игрок, сколько в ней
 var _shown_parts := -1
 var _shown_hood := -1
 var _shown_tires := -1
+var _shown_looks: Array[int] = []
+var _look_meshes: Array[Array] = []  ## по порядку net_looks: какие меши показывают это число
 var _tire_wear: Array[float] = [0.0, 0.0, 0.0, 0.0]  ## точный износ у владельца, в сеть идёт округлённый
 var _mud_asked := false      ## снимок грязи получен целиком
 var _mud_timer := 0.0
-var _mud_guests := {}        ## кому досылаем снимок: номер игрока -> плитки
+var _sunk := 0.0             ## сколько уже в озере или под землёй, с
+var _mud_guests := {}        ## кому досылаем снимок: номер игрока -> плитки каждого поля
 
 
 func _ready() -> void:
 	add_to_group("vehicles")
+	Mood.car = self
+	# Сглаживается сама машина. Двери, колёса и руль двигаются каждый кадр внутри неё и просто едут с ней
+	for c: Node in get_children():
+		if c.physics_interpolation_mode == PHYSICS_INTERPOLATION_MODE_INHERIT:
+			c.physics_interpolation_mode = PHYSICS_INTERPOLATION_MODE_OFF
 	for i in doors.get_child_count():
 		_door_base.append((doors.get_child(i) as Node3D).transform)
 	_belt_material.shader = preload("res://vehicle/belt.gdshader")
 	belt.material_override = _belt_material
 	Gfx.upgrade(self)
-	Gfx.light_cabin(self)
-	Gfx.mirror_world(self)
+	if Gfx.ultra:
+		_dress()
+		Gfx.light_cabin(self)
 	for u: GeometryInstance3D in units.find_children("*", "GeometryInstance3D"):
 		u.visibility_range_end = 0.0 if Gfx.ultra else 25.0  # издалека агрегатов не видно, видеокарту не нагружаем
 	for c: GeometryInstance3D in $Cab.find_children("*", "GeometryInstance3D"):
 		c.visibility_range_end = 0.0 if Gfx.ultra else 30.0  # салон снаружи виден только через окна вблизи
 	_setup_physics()
 	_build_interior()
+	_find_look_meshes()
 	_apply_parts()
+	_show_looks()
 	sync.authority_requested.connect(_on_authority_requested)
 	sync.authority_response.connect(_on_authority_response)
 	sync.authority_changed.connect(_on_authority_changed)
 
 
+## Ultra: слой машины (её отражения и задние фонари её саму не видят, свет кабины — только её) и отделка кабины.
+func _dress() -> void:
+	for v: GeometryInstance3D in find_children("*", "GeometryInstance3D", true, false):
+		v.layers = Mirror.HIDDEN if v is GPUParticles3D else CarShine.LAYER
+	($Cab/SteeringColumn/SteeringWheel/Mesh as MeshInstance3D).set_instance_shader_parameter(&"wear", 1.0)  # оплётка вытерта руками
+	for v in visors:
+		var mesh := v.get_node(^"Mesh") as MeshInstance3D
+		for i in mesh.mesh.get_surface_count():
+			# Светлый винил ночью горел полосой под потолком: темнее, в цвет потолка
+			var m := mesh.mesh.surface_get_material(i).duplicate() as StandardMaterial3D
+			m.albedo_color *= Color(0.14, 0.14, 0.15)
+			m.metallic_specular = 0.15
+			mesh.set_surface_override_material(i, m)
+
+
 func _exit_tree() -> void:
+	if Mood.car == self:
+		Mood.car = null
 	if is_instance_valid(interior):
 		interior.queue_free()
 
@@ -219,6 +259,7 @@ func _exit_tree() -> void:
 func _physics_process(delta: float) -> void:
 	_ownership_tick(delta)
 	_apply_parts()
+	_show_looks()
 	_update_unit_uses()
 	_set_simulated(sync.has_authority())
 	_load_tick()
@@ -228,14 +269,28 @@ func _physics_process(delta: float) -> void:
 		_pours_tick()
 		_push_tick()
 		_simulate(delta)
+		lights.cancel_turn()
 		_heat_tick(delta)
-		if global_position.y < -30.0:
+		_sunk = _sunk + delta if Land.lost(global_position) else 0.0
+		if global_position.y < -30.0 or _sunk > 1.5:
 			respawn()
 		_publish()
 	else:
 		_had_driver = net_seats[0] != 0
 		_receive(delta)
 	_mud_tick(delta)
+
+
+## На дороге ставит на полотно рядом, на свою полосу, а на полигоне — на колёса там же, где машина.
+func respawn() -> void:
+	if not Land.live:
+		super()
+		return
+	var t := Land.road_at(clampf(Land.road_s(global_position), 15.0, Land.road_length - 15.0))
+	if t.basis.z.dot(frame().basis.z) < 0.0:
+		t = t.rotated_local(Vector3.UP, PI)
+	place(_free_spot(t.translated_local(Vector3(RoadPilot.LANE, 1.2, 0.0))))
+	_sunk = 0.0
 
 
 ## Люди и груз утяжеляют машину. Состав у всех одинаковый, поэтому по сети ничего не шлём.
@@ -280,6 +335,11 @@ func _process(delta: float) -> void:
 
 # ---------------------------------------------------------------- Публичное API
 
+## Горят ли сзади красные огни: их отражает мокрая дорога.
+func tail_lit() -> bool:
+	return lights.is_side_lit() or lights.is_stopping()
+
+
 func is_door_open(i: int) -> bool:
 	# Снятая дверь — это всегда открытый проём.
 	return not has_part(Part.DOOR_0 + i) or net_doors & (1 << i) != 0
@@ -295,6 +355,10 @@ func is_hood_open() -> bool:
 
 func is_visor_down(i: int) -> bool:
 	return net_doors & (1 << (VISOR + i)) != 0
+
+
+func is_dome_on() -> bool:
+	return net_doors & (1 << DOME) != 0
 
 
 ## Сесть изнутри можно на любое место, а снаружи — только на переднее и через открытую дверь.
@@ -378,11 +442,6 @@ func engine_health() -> float:
 	return motor.health
 
 
-## Масло, доля полного картера.
-func oil_share() -> float:
-	return motor.oil
-
-
 ## Мотор работает без давления масла.
 func oil_pressure_low() -> bool:
 	return engine_on and has_part(Part.ENGINE) and motor.is_dry()
@@ -420,16 +479,17 @@ func roll_refusal() -> String:
 	return "" if roll_lack() <= 0.0 else "Разгоните машину: ещё %d км/ч" % ceili(roll_lack())
 
 
+## Я за рулём.
+func is_my_drive() -> bool:
+	return net_seats[0] != 0 and net_seats[0] == Net.local_id()
+
+
 func is_moving() -> bool:
 	return linear_velocity.length() > 1.0
 
 
 func _moving_text() -> String:
 	return "Сначала остановите машину" if is_moving() else ""
-
-
-func seat_of(player_id: int) -> int:
-	return net_seats.find(player_id)
 
 
 func seat_marker(i: int) -> Marker3D:
@@ -457,6 +517,11 @@ func door_outside_world(door: int) -> Vector3:
 	return (u.get_node(^"Outside") as Node3D).global_position
 
 
+## Где машина видна в этом кадре: между шагами физики. В самом шаге — точное место.
+func seen() -> Transform3D:
+	return get_global_transform_interpolated()
+
+
 func local_to_interior(p: Vector3) -> Vector3:
 	return _interior_origin + p
 
@@ -465,30 +530,36 @@ func interior_to_local(p: Vector3) -> Vector3:
 	return p - _interior_origin
 
 
-func world_to_local(p: Vector3) -> Vector3:
-	return global_transform.affine_inverse() * p
+## Просьба к владельцу машины; владелец выполняет её сразу.
+func _ask(method: Callable, ...args: Array) -> void:
+	if sync.has_authority():
+		method.callv(args)
+	else:
+		Net.rpc_to_owner.callv([method] + args)
+
+
+## Ответ владельца игроку.
+func _answer(player_id: int, method: Callable, ...args: Array) -> void:
+	if player_id == Net.local_id():
+		method.callv(args)
+	else:
+		Net.rpc_to_player.callv([player_id, method] + args)
 
 
 func request_door(i: int, open: bool) -> void:
-	if sync.has_authority():
-		rpc_door(i, open)
-	else:
-		Net.rpc_to_owner(rpc_door, i, open)
+	_ask(rpc_door, i, open)
 
 
 ## seat = -1 — освободить своё место.
 func request_seat(seat: int, player_id: int) -> void:
-	if sync.has_authority():
-		rpc_seat(seat, player_id)
-	else:
-		Net.rpc_to_owner(rpc_seat, seat, player_id)
+	_ask(rpc_seat, seat, player_id)
 
 
 # ---------------------------------------------------------------- RPC (выполняются у владельца)
 
 @rpc("any_peer")
 func rpc_door(i: int, open: bool) -> void:
-	if not sync.has_authority() or i < 0 or i >= VISOR + VISOR_COUNT or (i == HOOD and not has_part(Part.COVER)):
+	if not sync.has_authority() or i < 0 or i > DOME or (i == HOOD and not has_part(Part.COVER)):
 		return
 	if open:
 		net_doors |= 1 << i
@@ -503,6 +574,8 @@ func rpc_seat(seat: int, player_id: int) -> void:
 	var s: Array[int] = net_seats.duplicate()
 	if seat >= 0 and seat < SEAT_COUNT and s[seat] != 0 and s[seat] != player_id:
 		return  # занято, игрок увидит, что место не дали
+	if s[0] == player_id and seat != 0 and not engine_on and has_power() and lights.load_share() > 0.0:
+		_send_note(player_id, "Свет включён")
 	for k in s.size():
 		if s[k] == player_id:
 			s[k] = 0
@@ -516,10 +589,7 @@ func rpc_seat(seat: int, player_id: int) -> void:
 ## Мотор заводит и глушит водитель. Состояние у владельца в engine_on, остальным идёт битом в net_drive,
 ## поэтому новый водитель и вошедший позже получают его готовым.
 func request_engine(on: bool) -> void:
-	if sync.has_authority():
-		rpc_engine(on, Net.local_id())
-	else:
-		Net.rpc_to_owner(rpc_engine, on, Net.local_id())
+	_ask(rpc_engine, on, Net.local_id())
 
 
 @rpc("any_peer")
@@ -615,9 +685,11 @@ func push_text() -> String:
 
 func _heat_tick(delta: float) -> void:
 	motor.step(delta, engine_on, engine_power, engine_rpm, speed, has_part(Part.RADIATOR), fuel_rate, has_part(Part.BELT), throttle)
+	motor.use_lamps(delta, engine_on, lights.load_share())
 	engine_strength = motor.strength()
 	if motor.belt <= 0.0 and has_part(Part.BELT):
 		net_parts &= ~(1 << Part.BELT)
+		_set_look(Part.BELT, 0)
 		_tell_driver("Ремень порвался")
 	var stage := motor.wear_stage()
 	if stage > _stage and stage < 3:  # о заклинившем скажет _engine_tick
@@ -654,7 +726,7 @@ func _clutch_news() -> String:
 
 
 ## Удар передком о твёрдое бьёт радиатор. Удар снизу и сбоку (яма, трамплин, склон) его не задевает,
-## невидимая стена по краю полигона — тоже.
+## невидимая стена по краю карты — тоже.
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var ahead := global_basis.z
 	var v := state.linear_velocity.dot(ahead)
@@ -727,15 +799,18 @@ func _pour_blocked(player: Node, part: int) -> String:
 	return ""
 
 
-## Ремень и горячий мотор мешают снять двигатель, но не долить масло.
-func _oil_blocked() -> String:
+## Почему к мотору под кожухом сейчас не подступиться ("" — можно). Ремень и горячий мотор мешают снять двигатель, но не долить масло.
+func _bay_blocked() -> String:
 	if is_moving():
 		return _moving_text()
 	if not is_bay_open():
 		return "Сначала откройте кожух"
-	if engine_on:
-		return "Сначала заглушите мотор"
-	return "Картер полный" if motor.oil > EngineState.FULL else ""
+	return "Сначала заглушите мотор" if engine_on else ""
+
+
+func _oil_blocked() -> String:
+	var why := _bay_blocked()
+	return why if why else "Картер полный" if motor.oil > EngineState.FULL else ""
 
 
 func _held_canister(player_id: int, fluid: int) -> Canister:
@@ -748,10 +823,7 @@ func _held_canister(player_id: int, fluid: int) -> Canister:
 ## Залить amount литров в бак, радиатор или двигатель. Ответ придёт в rpc_pour_result. id — номер просьбы: её повторяют,
 ## пока нет ответа, а принимаем один раз.
 func request_pour(part: int, amount: float, id: int, player_id: int) -> void:
-	if sync.has_authority():
-		rpc_pour(part, amount, id, player_id)
-	else:
-		Net.rpc_to_owner(rpc_pour, part, amount, id, player_id)
+	_ask(rpc_pour, part, amount, id, player_id)
 
 
 @rpc("any_peer")
@@ -761,10 +833,7 @@ func rpc_pour(part: int, amount: float, id: int, player_id: int) -> void:
 	if not _poured.has(player_id) or _poured[player_id][0] != id:
 		_accept_pour(part, amount, id, player_id)
 	var done: Array = _poured[player_id]
-	if player_id == Net.local_id():
-		rpc_pour_result(id, done[1], done[2])
-	else:
-		Net.rpc_to_player(player_id, rpc_pour_result, id, done[1], done[2])
+	_answer(player_id, rpc_pour_result, id, done[1], done[2])
 
 
 func _accept_pour(part: int, amount: float, id: int, player_id: int) -> void:
@@ -827,10 +896,7 @@ func rpc_pour_result(id: int, taken: float, why: String) -> void:
 
 
 func request_solder(player_id: int) -> void:
-	if sync.has_authority():
-		rpc_solder(player_id)
-	else:
-		Net.rpc_to_owner(rpc_solder, player_id)
+	_ask(rpc_solder, player_id)
 
 
 @rpc("any_peer")
@@ -851,22 +917,14 @@ func _is_scalding() -> bool:
 	return has_part(Part.ENGINE) and motor.is_scalding()
 
 
-## Почему мотор сейчас не подлатать ("" — можно). Ремень не мешает.
+## Почему мотор сейчас не подлатать ("" — можно).
 func _mend_blocked() -> String:
-	if is_moving():
-		return _moving_text()
-	if not is_bay_open():
-		return "Сначала откройте кожух"
-	if engine_on:
-		return "Сначала заглушите мотор"
-	return "Мотор горячий, дайте остыть до %d °C" % EngineState.MEND_COLD if roundi(engine_temp()) >= EngineState.MEND_COLD else ""
+	var why := _bay_blocked()
+	return why if why else "Мотор горячий, дайте остыть до %d °C" % EngineState.MEND_COLD if roundi(engine_temp()) >= EngineState.MEND_COLD else ""
 
 
 func request_mend(player_id: int) -> void:
-	if sync.has_authority():
-		rpc_mend(player_id)
-	else:
-		Net.rpc_to_owner(rpc_mend, player_id)
+	_ask(rpc_mend, player_id)
 
 
 @rpc("any_peer")
@@ -993,18 +1051,12 @@ func part_transform(part: int) -> Transform3D:
 
 
 func request_detach(part: int, player_id: int) -> void:
-	if sync.has_authority():
-		rpc_detach(part, player_id)
-	else:
-		Net.rpc_to_owner(rpc_detach, part, player_id)
+	_ask(rpc_detach, part, player_id)
 
 
-## Поставить деталь item_part на место slot, state — её net_state. Ответ придёт в rpc_attach_result.
-func request_attach(slot: int, item_part: int, state: int, player_id: int) -> void:
-	if sync.has_authority():
-		rpc_attach(slot, item_part, state, player_id)
-	else:
-		Net.rpc_to_owner(rpc_attach, slot, item_part, state, player_id)
+## Поставить деталь item_part на место slot, state и look — её net_state и net_look. Ответ придёт в rpc_attach_result.
+func request_attach(slot: int, item_part: int, state: int, look: int, player_id: int) -> void:
+	_ask(rpc_attach, slot, item_part, state, look, player_id)
 
 
 @rpc("any_peer")
@@ -1048,6 +1100,8 @@ func rpc_detach(part: int, player_id: int) -> void:
 	# Задаём после spawn(), как в примерах Photon: через pre_spawn_function значения не доходят.
 	var item: CarPart = spawner.spawn(PartScene)
 	item.net_part = part
+	item.net_look = look_of(part)
+	_set_look(part, 0)
 	if is_wheel(part):
 		item.net_state = tire_byte(part - Part.WHEEL_FL)
 	elif part == Part.FUEL_TANK:
@@ -1076,7 +1130,7 @@ func rpc_detach(part: int, player_id: int) -> void:
 
 
 @rpc("any_peer")
-func rpc_attach(slot: int, item_part: int, state: int, player_id: int) -> void:
+func rpc_attach(slot: int, item_part: int, state: int, look: int, player_id: int) -> void:
 	if not sync.has_authority():
 		return
 	var who := Net.player_by_id(player_id)
@@ -1089,6 +1143,7 @@ func rpc_attach(slot: int, item_part: int, state: int, player_id: int) -> void:
 		why = "Слишком далеко"
 	if why == "":
 		net_parts |= 1 << slot
+		_set_look(slot, look)
 		if is_wheel(slot):
 			_set_tire(slot - Part.WHEEL_FL, state)
 		elif slot == Part.FUEL_TANK:
@@ -1109,10 +1164,7 @@ func rpc_attach(slot: int, item_part: int, state: int, player_id: int) -> void:
 		for item in get_tree().get_nodes_in_group(&"items"):
 			if item is CarPart and item.net_holder_id == player_id and item.net_part == item_part:
 				_installs.append([item, player_id])
-	if player_id == Net.local_id():
-		rpc_attach_result(why)
-	else:
-		Net.rpc_to_player(player_id, rpc_attach_result, why)
+	_answer(player_id, rpc_attach_result, why)
 
 
 ## Поставивший вышел из игры раньше, чем убрал предмет: убираем за него, иначе деталь удвоится.
@@ -1142,10 +1194,7 @@ func rpc_note(text: String) -> void:
 
 
 func _send_note(player_id: int, text: String) -> void:
-	if player_id == Net.local_id():
-		rpc_note(text)
-	else:
-		Net.rpc_to_player(player_id, rpc_note, text)
+	_answer(player_id, rpc_note, text)
 
 
 ## Приводит вид и физику к net_parts. Работает у всех, в том числе у опоздавших.
@@ -1193,6 +1242,62 @@ func has_wheel(i: int) -> bool:
 	return has_part(Part.WHEEL_FL + i)
 
 
+# ---------------------------------------------------------------- Износ
+
+static func _no_looks() -> Array[int]:
+	var out: Array[int] = []
+	out.resize(LOOK_COUNT)
+	return out
+
+
+## Износ съёмной детали, число PartLook.
+func look_of(part: int) -> int:
+	return net_looks[LOOK_PARTS.find(part)]
+
+
+func _set_look(part: int, look: int) -> void:
+	var looks: Array[int] = net_looks.duplicate()
+	looks[LOOK_PARTS.find(part)] = look
+	net_looks = looks  # новый массив, как net_seats
+
+
+func _find_look_meshes() -> void:
+	for part in LOOK_PARTS:
+		if is_wheel(part):
+			_look_meshes.append([wheels[part - Part.WHEEL_FL]])
+		elif part == Part.ENGINE:
+			_look_meshes.append([units.get_child(0), fan])
+		elif is_unit(part):
+			_look_meshes.append([units.get_child(unit_index(part))])
+		else:
+			_look_meshes.append([(hood if part == Part.COVER else doors.get_child(part)).get_node(^"Mesh")])
+	for zone in LOOK_CHASSIS - LOOK_BODY:
+		_look_meshes.append([])  # кузов — один меш на пять чисел, см. _show_looks
+	_look_meshes.append(chassis.get_children().filter(func(n: Node) -> bool: return n is MeshInstance3D and n not in wheels))
+
+
+## Показывает net_looks. Работает у всех, в том числе у опоздавших. Меши и покрышки к этому времени уже назначены.
+func _show_looks() -> void:
+	if _shown_looks == net_looks:
+		return
+	var first := _shown_looks.is_empty()
+	for i in LOOK_COUNT:
+		if first or _shown_looks[i] != net_looks[i]:
+			for mesh: MeshInstance3D in _look_meshes[i]:
+				PartLook.apply(mesh, [net_looks[i]])
+	var body := net_looks.slice(LOOK_BODY, LOOK_CHASSIS)
+	if first or _shown_looks.slice(LOOK_BODY, LOOK_CHASSIS) != body:
+		PartLook.apply($BodyMesh, body)
+	_shown_looks = net_looks.duplicate()
+
+
+## Добавляет к действиям с деталью заметку о её износе. wear — исправность агрегата.
+func _add_look_note(out: Array, it: Interactable, part: int, wear := "") -> void:
+	var text := PartCare.note(look_of(part), wear)
+	if text != "":
+		out.append(ActionHold.note(text, it))
+
+
 # ---------------------------------------------------------------- Покрышки
 
 const WHEEL_NAMES: Array[String] = ["переднее левое", "переднее правое", "заднее левое", "заднее правое"]
@@ -1215,13 +1320,13 @@ func _set_tire(i: int, byte: int) -> void:
 func _wear_tire(i: int, amount: float) -> void:
 	# Владелец мог смениться: продолжаем с того износа, что пришёл по сети
 	var known := (tire_byte(i) >> 2) / 63.0
-	_tire_wear[i] = (_tire_wear[i] if absf(_tire_wear[i] - known) < 0.03 else known) + amount
-	if _tire_wear[i] >= 1.0:
+	var wear := (_tire_wear[i] if absf(_tire_wear[i] - known) < 0.03 else known) + amount
+	if wear >= 1.0:
 		_set_tire(i, Tire.RIM)
 		_tell_driver("Покрышка разлетелась: %s колесо" % WHEEL_NAMES[i])
 	else:
-		var wear := _tire_wear[i]
-		net_tires = net_tires & ~(255 << (i * 8)) | (Tire.FLAT | int(wear * 63.0) << 2) << (i * 8)
+		_set_tire(i, Tire.FLAT | int(wear * 63.0) << 2)
+		_tire_wear[i] = wear  # точный: в байте он округлён
 
 
 func _burst_tire(i: int) -> void:
@@ -1236,10 +1341,7 @@ func _tell_driver(text: String) -> void:
 
 ## Целое спустить, спущенное накачать, на голый диск надеть новую покрышку.
 func request_tire(i: int, player_id: int) -> void:
-	if sync.has_authority():
-		rpc_tire(i, tire_state(i), player_id)
-	else:
-		Net.rpc_to_owner(rpc_tire, i, tire_state(i), player_id)
+	_ask(rpc_tire, i, tire_state(i), player_id)
 
 
 ## seen — что видел игрок: если колесо уже изменилось, второй запрос ничего не испортит.
@@ -1304,6 +1406,7 @@ func get_actions(player: Node, it: Interactable) -> Array:
 				out.append(_detach_action(player, it, part, ActionHold.USE))
 				out.append(ActionHold.make(&"tire", ActionHold.EXTRA, ["спустить", "накачать", "надеть новую покрышку"][state],
 						ActionHold.TIME[["flat", "inflate", "tire"][state]], _moving_text(), it))
+				_add_look_note(out, it, part)
 		&"hood", &"unit":
 			out.append_array(_bay_actions(player, it, part))
 		&"door":
@@ -1320,6 +1423,7 @@ func get_actions(player: Node, it: Interactable) -> Array:
 				out.append(_door_action(it.index, it))
 				if is_door_open(it.index):
 					out.append(_detach_action(player, it, part, ActionHold.EXTRA))
+				_add_look_note(out, it, part)
 		&"filler":
 			if inside:
 				pass  # горловина снаружи
@@ -1335,6 +1439,11 @@ func get_actions(player: Node, it: Interactable) -> Array:
 				var down := is_visor_down(it.index)
 				out.append(ActionHold.make(&"raise" if down else &"lower", ActionHold.USE, ("поднять" if down else "опустить") + " козырёк",
 						ActionHold.TIME.open, "", it))
+		&"dome":
+			if inside:
+				var on := is_dome_on()
+				out.append(ActionHold.make(&"dark" if on else &"light", ActionHold.USE, ("выключить" if on else "включить") + " свет в салоне",
+						ActionHold.TIME.open, "" if on or has_power() else "Нет тока: свет не загорится", it))
 		&"seat":
 			if not can_sit(player, it.index):
 				pass  # луч кузова не видит, а сквозь борт не сесть
@@ -1371,9 +1480,11 @@ func _bay_actions(player: Node, it: Interactable, part: int) -> Array:
 			out.append(ActionHold.make(&"solder", ActionHold.EXTRA, "запаять радиатор", ActionHold.TIME.solder, work_blocked(part), it))
 		if part == Part.ENGINE and motor.health > 0.0 and motor.health < EngineState.MENDED:
 			out.append(ActionHold.make(&"mend", ActionHold.EXTRA, "подлатать мотор", ActionHold.TIME.mend, _mend_blocked(), it))
-		out.append(ActionHold.note(_level_text(part) if part == Part.FUEL_TANK or part == Part.RADIATOR else wear_text(part, _part_share(part), motor.oil), it))
+		_add_look_note(out, it, part, _level_text(part) if part == Part.FUEL_TANK or part == Part.RADIATOR else wear_text(part, _part_share(part), motor.oil))
 		return out
-	return [_open_action(it, is_hood_open(), "кожух мотора"), _detach_action(player, it, part, ActionHold.EXTRA)]
+	var cover := [_open_action(it, is_hood_open(), "кожух мотора"), _detach_action(player, it, part, ActionHold.EXTRA)]
+	_add_look_note(cover, it, part)
+	return cover
 
 
 func _door_action(door: int, it: Interactable) -> Dictionary:
@@ -1459,6 +1570,8 @@ func perform(player: Node, it: Interactable, id: StringName) -> void:
 			request_door(HOOD if it.action == &"hood" else it.index, id == &"open")
 		&"lower", &"raise":
 			request_door(VISOR + it.index, id == &"lower")
+		&"light", &"dark":
+			request_door(DOME, id == &"light")
 		&"leave":
 			if is_door_open(it.index):
 				player.exit_vehicle(door_outside_world(it.index))
@@ -1522,7 +1635,7 @@ func _ownership_tick(delta: float) -> void:
 	_claim_timer -= delta
 	var me := Net.local_id()
 	# Только что получил место водителя — прошу машину сразу, не дожидаясь таймера.
-	var driving := me != 0 and net_seats[0] == me
+	var driving := is_my_drive()
 	if driving and not _was_driving:
 		_claim_timer = 0.0
 	_was_driving = driving
@@ -1531,7 +1644,7 @@ func _ownership_tick(delta: float) -> void:
 	_claim_timer = 1.0
 	if me == 0:
 		return
-	if net_seats[0] == me and not sync.has_authority():
+	if driving and not sync.has_authority():
 		# Я за рулём, но машина ещё не моя: прошу у владельца (или забираю сироту).
 		sync.want_authority(true)
 	elif sync.get_owner_id() == 0 and Net.is_master():
@@ -1560,7 +1673,7 @@ func _cleanup_seats() -> void:
 
 ## Клавиши читает только тот, кто сидит за рулём. Без водителя машина стоит на ручнике.
 func _driver_input() -> Vector3:
-	if net_seats[0] == 0 or net_seats[0] != Net.local_id():
+	if not is_my_drive():
 		return Vector3(0, 0, 1)
 	if _keys_taken():
 		return Vector3.ZERO
@@ -1584,7 +1697,7 @@ func _pedals() -> float:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not sync.has_authority() or net_seats[0] == 0 or net_seats[0] != Net.local_id() or _keys_taken():
+	if not sync.has_authority() or not is_my_drive() or _keys_taken():
 		return
 	if event.is_action_pressed(&"toggle_4wd"):
 		four_wheel_drive = not four_wheel_drive
@@ -1597,6 +1710,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_shift_by_key(-1)
 	elif event.is_action_pressed(&"gear_up"):
 		_shift_by_key(1)
+	else:
+		lights.press(event)
 
 
 func _shift_by_key(step: int) -> void:
@@ -1620,7 +1735,7 @@ func dash_text() -> String:
 func engine_text() -> String:
 	var out := "   бензин %d %%   %d °C" % [roundi(fuel_share() * 100.0), roundi(engine_temp())]
 	var bad := PackedStringArray()
-	if fuel_share() < 0.1:
+	if fuel_share() < EngineState.FUEL_LOW:
 		bad.append("мало бензина")
 	if engine_temp() > EngineState.HOT:
 		bad.append("перегрев")
@@ -1632,7 +1747,7 @@ func engine_text() -> String:
 		bad.append("течёт радиатор")
 	if engine_on and not has_part(Part.BELT):
 		bad.append("нет зарядки")
-	if has_part(Part.BATTERY) and motor.charge < 0.2:
+	if has_part(Part.BATTERY) and motor.charge < EngineState.CHARGE_LOW:
 		bad.append("аккумулятор %d %%" % EngineState.percent(motor.charge))
 	if oil_pressure_low():
 		bad.append("нет давления масла")
@@ -1659,7 +1774,7 @@ func _spin_belt(delta: float) -> void:
 	if not engine_on or not has_part(Part.BELT):
 		return
 	var run := engine_rpm / RAD_TO_RPM * CRANK_PULLEY * delta
-	_belt_travel = fposmod(_belt_travel + run, 1.0441)
+	_belt_travel = fposmod(_belt_travel + run, BELT_LENGTH)
 	_belt_material.set_shader_parameter(&"travel", _belt_travel)
 	fan.rotation.z = fposmod(fan.rotation.z - run / PUMP_PULLEY, TAU)
 
@@ -1687,6 +1802,7 @@ func _publish() -> void:
 
 
 func _receive(delta: float) -> void:
+	_pick_mud()
 	speed = -frame().basis.z.dot(linear_velocity)
 	gear = (net_drive & 7) - 1
 	four_wheel_drive = net_drive & 8 != 0
@@ -1719,40 +1835,45 @@ func _receive(delta: float) -> void:
 # ---------------------------------------------------------------- Грязь по сети
 
 func _mud_tick(delta: float) -> void:
-	if mud == null or Net.local_id() == 0:
+	if muds.is_empty() or Net.local_id() == 0:
 		return
 	_mud_timer -= delta
 	if sync.has_authority():
 		_mud_asked = true
-		var packet := mud.collect(delta)
-		if not packet.is_empty():
-			Net.rpc_to_others(rpc_mud, Net.local_id(), packet)
+		for n in muds.size():  # все поля: из покинутого ещё уходит хвост
+			var packet := muds[n].collect(delta)
+			if not packet.is_empty():
+				Net.rpc_to_others(rpc_mud, Net.local_id(), n, packet)
 		if _mud_timer > 0.0:
 			return
 		_mud_timer = 0.03
 		for id: int in _mud_guests.keys():
-			var part := mud.snapshot(_mud_guests[id])
+			var part := PackedByteArray()
+			for n in muds.size():
+				part = muds[n].snapshot(_mud_guests[id][n])
+				if not part.is_empty():
+					Net.rpc_to_player(id, rpc_mud, Net.local_id(), n, part)
+					break
 			if part.is_empty():
 				_mud_guests.erase(id)
 				Net.rpc_to_player(id, rpc_mud_done)
-			else:
-				Net.rpc_to_player(id, rpc_mud, Net.local_id(), part)
 	elif not _mud_asked and _mud_timer <= 0.0 and sync.get_owner_id() != 0:
 		# Вошли в игру: просим всё, что наездили до нас. Владелец мог выйти на полпути — повторяем.
 		_mud_timer = 8.0
 		Net.rpc_to_owner(rpc_mud_request, Net.local_id())
 
 
+## field — номер поля в muds. Незнакомый номер пропускаем.
 @rpc("any_peer")
-func rpc_mud(from: int, packet: PackedByteArray) -> void:
-	if mud and from != Net.local_id():
-		mud.apply(packet)
+func rpc_mud(from: int, field: int, packet: PackedByteArray) -> void:
+	if from != Net.local_id() and field >= 0 and field < muds.size():
+		muds[field].apply(packet)
 
 
 @rpc("any_peer")
 func rpc_mud_request(player_id: int) -> void:
-	if mud and sync.has_authority():
-		_mud_guests[player_id] = mud.touched_tiles()
+	if sync.has_authority():
+		_mud_guests[player_id] = muds.map(func(field: MudField) -> PackedInt32Array: return field.touched_tiles())
 
 
 @rpc("any_peer")
@@ -1760,32 +1881,29 @@ func rpc_mud_done() -> void:
 	_mud_asked = true
 
 
-## Разровнять грязь и помыть машину.
+## Разровнять грязь на всех полях и помыть машину.
 @rpc("any_peer")
 func rpc_mud_reset(from: int) -> void:
-	if mud and from != Net.local_id():
-		mud.reset()
+	if not muds.is_empty() and from != Net.local_id():
+		for field in muds:
+			field.reset()
 		mud_effects.clean()
 
 
 # ---------------------------------------------------------------- Анимации (на всех клиентах)
 
 func _animate(delta: float) -> void:
-	if steering_wheel:
-		steering_wheel.rotation.y = lerpf(steering_wheel.rotation.y,
-				net_steer * deg_to_rad(max_steer_deg) * steering_wheel_ratio, 1.0 - exp(-15.0 * delta))
-	if speed_needle and delta > 0.0:
-		var kmh := (global_position - _needle_from).length() / delta * 3.6
-		_needle_from = global_position
+	steering_wheel.rotation.y = lerpf(steering_wheel.rotation.y,
+			net_steer * deg_to_rad(max_steer_deg) * steering_wheel_ratio, 1.0 - exp(-15.0 * delta))
+	if delta > 0.0:
+		var at := seen().origin  # не global_position: он меняется раз в тик, а кадры бывают чаще
+		var kmh := (at - _needle_from).length() / delta * 3.6
+		_needle_from = at
 		if kmh < 300.0:  # не телепорт
 			_needle_kmh = lerpf(_needle_kmh, minf(kmh, 165.0), 1.0 - exp(-4.0 * delta))
 			trip_km += kmh * delta / 3600.0
 		speed_needle.rotation.z = deg_to_rad(105.0 - 210.0 * _needle_kmh / 160.0)
 	_show_gauges(delta, fuel_share(), engine_temp())
-	if gas_pedal:
-		gas_pedal.rotation.x = -0.35 * net_throttle
-	if brake_pedal:
-		brake_pedal.rotation.x = -0.35 * net_brake
 	_hood_amount = move_toward(_hood_amount, 1.0 if is_hood_open() else 0.0, delta * 2.0)
 	hood.rotation.x = -deg_to_rad(HOOD_ANGLE) * _hood_amount
 	for i in VISOR_COUNT:
@@ -1812,11 +1930,11 @@ func _show_gauges(delta: float, fuel: float, temp: float) -> void:
 	var k := 1.0 - exp(-6.0 * delta)
 	fuel_bar = lerpf(fuel_bar, clampf(fuel, 0.0, 1.0) if power else 0.0, k)
 	temp_bar = lerpf(temp_bar, clampf(inverse_lerp(TEMP_SCALE.x, TEMP_SCALE.y, temp), 0.0, 1.0) if power else 0.0, k)
-	_screen.set_shader_parameter(&"power", power)
-	_screen.set_shader_parameter(&"fuel", fuel_bar)
-	_screen.set_shader_parameter(&"temp", temp_bar)
-	_screen.set_shader_parameter(&"odometer", int(ODOMETER + trip_km))
-	_screen.set_shader_parameter(&"trip", int(trip_km))
+	TireLook.set_param(_screen, &"power", power)
+	TireLook.set_param(_screen, &"fuel", fuel_bar)
+	TireLook.set_param(_screen, &"temp", temp_bar)
+	TireLook.set_param(_screen, &"odometer", int(ODOMETER + trip_km))
+	TireLook.set_param(_screen, &"trip", int(trip_km))
 	dash_lamps.show_lamps(self, fuel, temp)
 
 

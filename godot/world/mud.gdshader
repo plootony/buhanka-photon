@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://world/nature/forest_noise.gdshaderinc"
 // Поверхность грязи. field: R высота, G размешанность.
 uniform sampler2D field : filter_linear, repeat_disable;
 uniform sampler2D floor_map : filter_linear, repeat_disable;
@@ -8,16 +9,6 @@ uniform float gain = 2.2; // без теней и SSAO исходный цвет
 varying vec3 world;
 varying vec2 tex;
 
-float hash(vec2 p) {
-	uvec2 q = uvec2(ivec2(p) + 32768) * uvec2(1597334677u, 3812015801u);
-	uint n = (q.x ^ q.y) * 1597334677u;
-	return float(n >> 8u) / 16777215.0;
-}
-float noise(vec2 p) {
-	vec2 i = floor(p), f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-}
 float lumps(vec2 p) { return noise(p * 7.0) * 0.6 + noise(p * 17.0) * 0.3 + noise(p * 41.0) * 0.15; }
 
 void vertex() {

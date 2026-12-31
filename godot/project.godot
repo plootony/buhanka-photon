@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="DRIVE2LIVE"
-run/main_scene="res://game/main.tscn"
+run/main_scene="res://game/road.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 run/max_fps=60
 
@@ -19,6 +19,8 @@ run/max_fps=60
 
 Gfx="*res://autoload/gfx.gd"
 Net="*res://autoload/net.gd"
+Land="*res://land/land.gd"
+Mood="*res://mood/mood.gd"
 
 [display]
 
@@ -39,11 +41,14 @@ connection/default_region="eu"
 3d_physics/layer_4="interact"
 3d_physics/layer_5="items"
 3d_physics/layer_6="border"
+3d_physics/layer_7="house"
+3d_physics/layer_8="rail"
 
 [physics]
 
 common/physics_ticks_per_second=120
 common/max_physics_steps_per_frame=12
+common/physics_interpolation=true
 3d/physics_engine="Jolt Physics"
 
 [rendering]
@@ -51,3 +56,34 @@ common/max_physics_steps_per_frame=12
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/default_filters/anisotropic_filtering_level=0
+
+[shader_globals]
+
+car_at={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+car_dir={
+"type": "vec2",
+"value": Vector2(0, -1)
+}
+car_shine={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+mood_day={
+"type": "float",
+"value": 0.0
+}
+mood_night={
+"type": "float",
+"value": 0.0
+}
+wetness={
+"type": "float",
+"value": 1.0
+}
+wind={
+"type": "vec3",
+"value": Vector3(0.8, 0.6, 0.5)
+}

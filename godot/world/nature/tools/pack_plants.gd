@@ -18,8 +18,7 @@ func _init() -> void:
 			var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(from.path_join(file)))
 			files.append(info)
 			for l: Dictionary in info.layers:
-				if not layers.has(l.name):
-					layers[l.name] = l
+				layers[l.name] = l  # слой общий для нескольких рецептов: берём из последнего по алфавиту
 	var names := layers.keys()
 	names.sort()
 	for info in files:
@@ -78,7 +77,7 @@ func _textures(from: String, layers: Array, mode: String) -> void:
 	for l: Dictionary in layers:
 		var n := int(l.side)
 		var read := func(map: String) -> Image:
-			return Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, FileAccess.get_file_as_bytes(from.path_join("%s.%s" % [l.name, map])))
+			return Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, FileAccess.get_file_as_bytes(from.path_join("%s.%s" % [l.file, map])))
 		var img: Image = read.call("albedo")
 		var orm: Image = read.call("orm")
 		# Щели коры затеняем прямо в цвете: отдельной карты затенения нет

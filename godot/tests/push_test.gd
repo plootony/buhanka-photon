@@ -1,31 +1,9 @@
-extends Node3D
+extends "res://tests/base_test.gd"
 ## Взаимовыручка: толкать машину, завести мотор с хода, склад запчастей. Настоящая игра в локальном режиме
 ## и настоящие клавиши; водитель и второй толкающий — подставные игроки, у них заданы только сетевые поля.
 ##   godot --headless --fixed-fps 120 --path godot tests/push_test.tscn
 
 const P := Bukhanka.Part
-const DT := 1.0 / 120.0
-const FAR := Vector3(2000, 0, 0) ## Здесь ровная асфальтовая площадка
-
-
-class Strip extends StaticBody3D:
-	func get_surface(_p: Vector3) -> Vector2:
-		return ProvingGround.ROAD
-
-
-## Машина с севшим аккумулятором.
-class DeadBattery extends Bukhanka:
-	## Та же машина из сцены; смена скрипта сбрасывает её настройки, поэтому возвращаем их.
-	static func make() -> Node:
-		var car: Node = load("res://vehicle/bukhanka.tscn").instantiate()
-		var tuned := [&"wheel_radius", &"max_steer_deg", &"final_drive"].map(func(n: StringName) -> Array: return [n, car.get(n)])
-		car.set_script(DeadBattery)
-		for it: Array in tuned:
-			car.set(it[0], it[1])
-		return car
-
-	func starter_refusal() -> String:
-		return "Аккумулятор сел"
 
 
 ## Чужой игрок: номер свой, владелец не мы.
@@ -38,14 +16,10 @@ class OtherSync extends Node:
 		return id
 
 
-var failed := 0
 var main: Node3D
 var bus: Bukhanka
 var me: NetPlayer
-
-
-func _ready() -> void:
-	_run.call_deferred()
+var _spare := []  # запасные двери у склада
 
 
 func _run() -> void:
@@ -56,27 +30,6 @@ func _run() -> void:
 	await _mud()
 	await _roll()
 	await _parts()
-	print("ИТОГ: ", "все проверки пройдены" if failed == 0 else "не пройдено: %d" % failed)
-	get_tree().quit(failed)
-
-
-func check(title: String, ok: bool, info := "") -> void:
-	if not ok:
-		failed += 1
-	print("[%s] %s  %s" % ["ok" if ok else "НЕТ", title, info])
-
-
-func _ticks(n: int) -> void:
-	for i in n:
-		await get_tree().physics_frame
-
-
-func _key(key: Key, down: bool) -> void:
-	var ev := InputEventKey.new()
-	ev.physical_keycode = key
-	ev.pressed = down
-	Input.parse_input_event(ev)
-	Input.flush_buffered_events()
 
 
 func _hold(key: Key, seconds: float) -> void:
@@ -112,19 +65,15 @@ func _other(id: int) -> NetPlayer:
 
 
 func _start() -> void:
-	var strip := Strip.new()
-	var shape := CollisionShape3D.new()
-	shape.shape = BoxShape3D.new()
-	(shape.shape as BoxShape3D).size = Vector3(100, 1, 1000)
-	strip.add_child(shape)
-	strip.position = FAR + Vector3(0, -0.5, 0)
-	add_child(strip)
-	main = load("res://game/main.tscn").instantiate()
+	_strip(Vector2(100, 1000))
+	main = load("res://game/polygon.tscn").instantiate()
 	add_child(main)
+	main.look_pick.select(LookRoll.Mode.PERFECT)  # без заметок об износе, их проверяет look_test
 	(main.get_node(^"HUD/Menu/Local") as Button).pressed.emit()
 	await _ticks(5)
 	bus = get_tree().get_first_node_in_group(&"vehicles") as Bukhanka
 	me = Net.local_player as NetPlayer
+	_spare = _loose()
 
 
 ## Пустая машина на ручнике, turn — куда повёрнута; driver — за рулём подставной водитель.
@@ -320,15 +269,9 @@ func _no_push() -> void:
 
 ## На подъёме кузов нависает над толкающим, и первой в него упирается голова. То же, когда корма увязла в грязи.
 func _slope() -> void:
-	var ramp := Strip.new()
-	var shape := CollisionShape3D.new()
-	shape.shape = BoxShape3D.new()
-	(shape.shape as BoxShape3D).size = Vector3(30, 1, 60)
-	ramp.add_child(shape)
-	add_child(ramp)
-	var tilt := Basis(Vector3.RIGHT, deg_to_rad(10.0))
 	var at := FAR + Vector3(200, 8, 0)
-	ramp.global_transform = Transform3D(tilt, at - tilt.y * 0.5)
+	var ramp := _strip(Vector2(30, 60), at, 10.0)
+	var tilt := ramp.basis
 	for side: int in [1, -1]:
 		bus.override_input = Vector3(0, 0, 1)
 		bus.place(Transform3D(tilt * Basis(Vector3.UP, 0.0 if side > 0 else PI), at + tilt.y * 0.12))
@@ -350,8 +293,8 @@ func _slope() -> void:
 
 ## Своим ходом и с двумя толкающими: куда уехала за одно время из одного места.
 func _mud() -> void:
-	var mud := get_tree().get_first_node_in_group(&"mud") as MudField
-	var at := Vector3(63.0, 0.0, 34.0)
+	var mud := main.get_node(^"MudPit") as MudField
+	var at := ProvingLanes.AT + Vector3(63.0, 0.0, 34.0)
 	var way := {}
 	for n: int in [0, 1, 2]:
 		mud.reset()
@@ -443,8 +386,8 @@ func _roll() -> void:
 	check("Растолкал один и завели на 2-й", bus.engine_on, "%.1f с, %.1f км/ч" % [t, bus.speed * 3.6])
 	_key(KEY_W, false)
 	# С горки 15°: на полосе горок, на заднюю
-	var ground := main.get_node(^"ProvingGround") as ProvingGround
-	var x := ProvingGround.LANE_HILLS
+	var ground := main.get_node(^"Ground") as ForestGround
+	var x := ProvingLanes.AT.x + ProvingLanes.LANE_HILLS
 	var z := 43.0
 	bus.engine_on = false
 	bus.override_input = Vector3(0, 0, 1)
@@ -495,7 +438,7 @@ func _live_roll() -> void:
 # ---------------------------------------------------------------- Склад
 
 func _loose() -> Array:
-	return get_tree().get_nodes_in_group(&"items").filter(func(i: Node) -> bool: return i is CarPart and not i.is_queued_for_deletion())
+	return get_tree().get_nodes_in_group(&"items").filter(func(i: Node) -> bool: return i is CarPart and i not in _spare and not i.is_queued_for_deletion())
 
 
 func _parts() -> void:

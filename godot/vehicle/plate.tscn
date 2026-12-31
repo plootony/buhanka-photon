@@ -1,0 +1,16 @@
+[gd_scene format=3]
+
+[ext_resource type="Shader" path="res://vehicle/plate.gdshader" id="plate"]
+[ext_resource type="Texture2D" path="res://vehicle/lights/plate.png" id="tex"]
+
+[sub_resource type="ShaderMaterial" id="Mat"]
+resource_local_to_scene = true
+shader = ExtResource("plate")
+shader_parameter/tex = ExtResource("tex")
+
+[sub_resource type="QuadMesh" id="Quad"]
+size = Vector2(0.52, 0.112)
+
+[node name="Plate" type="MeshInstance3D"]
+material_override = SubResource("Mat")
+mesh = SubResource("Quad")

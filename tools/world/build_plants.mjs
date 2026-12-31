@@ -252,18 +252,22 @@ function grass(name, r) {
 for (const file of files) {
   const r = JSON.parse(readFileSync(file, 'utf8'))
   r.variants.forEach((one, k) => {
-    const { layers: own, fit, narrow, tint, twigs, rust, grey, ...params } = { ...r.common, ...one }
+    const { layers: own, fit, narrow, tint, twigs, rust, grey, triangles, ...params } = { ...r.common, ...one }
     const name = `${r.kind}_${k}`
     if (r.grass) return grass(name, params)
     const tree = createTree({ ...params, resolution: +side })
     const names = { ...r.layers, ...own }
-    save(name, r.triangles.map((want, level) => gather(woodParts(reduce(tree, want, level && r.hide)), names, { goal: level && !r.whole && want, hide: level && r.hide, fit, narrow, tint, twigs, rust, grey })))
+    save(name, (triangles ?? r.triangles).map((want, level) => gather(woodParts(reduce(tree, want, level && r.hide)), names, { goal: level && !r.whole && want, hide: level && r.hide, fit, narrow, tint, twigs, rust, grey })))
     tree.dispose()
   })
 }
+// Один слой бывает в нескольких рецептах, а они собираются одновременно: у каждого свои файлы, упаковка берёт последний
+// рецепт по алфавиту. Поэтому хвоя и кора всех елей — из young.json
+const recipe = basename(files[0], '.json')
 const list = [...layers].map(([name, l]) => {
-  for (const map of ['albedo', 'normal', 'orm']) writeFileSync(join(out, `${name}.${map}`), l[map])
-  return { name, side: l.n, cutout: l.cutout }
+  const file = `${recipe}.${name}`
+  for (const map of ['albedo', 'normal', 'orm']) writeFileSync(join(out, `${file}.${map}`), l[map])
+  return { name, file, side: l.n, cutout: l.cutout }
 })
-writeFileSync(join(out, basename(files[0], '.json') + '.json'), JSON.stringify({ plants, layers: list }, null, 1))
+writeFileSync(join(out, recipe + '.json'), JSON.stringify({ plants, layers: list }, null, 1))
 console.log('слои:', list.map((l) => `${l.name} ${l.side}`).join(', '))

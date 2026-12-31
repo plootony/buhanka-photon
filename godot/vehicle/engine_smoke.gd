@@ -4,7 +4,6 @@ extends Node3D
 
 const STEAM_FROM := EngineState.BOIL ## Пар появляется, °C
 const STEAM_FULL := EngineState.STALL ## и гуще уже не будет, °C
-const SMOKE_BELOW := 0.6 ## Ресурс, ниже которого мотор дымит
 const COLD := Vector2(30.0, 55.0) ## Холодный выхлоп парит, между ними пропадает, °C
 const CLUTCH_FROM := EngineState.CLUTCH_HOT ## Дымит с того же нагрева, с которого горит
 const CLUTCH_SIZE := Vector2(0.5, 1.0) ## Клуб дыма сцепления на месте, м
@@ -70,9 +69,9 @@ static func steam_power(temp: float, has_engine: bool) -> float:
 
 ## Сизый дым изношенного мотора: гуще к нулю ресурса и с газом.
 static func smoke_power(health: float, gas: float, running: bool) -> float:
-	if not running or health >= SMOKE_BELOW:
+	if not running or health >= EngineState.SMOKES:
 		return 0.0
-	return clampf(1.0 - health / SMOKE_BELOW, 0.0, 1.0) ** 0.7 * lerpf(0.5, 1.0, clampf(gas, 0.0, 1.0))
+	return clampf(1.0 - health / EngineState.SMOKES, 0.0, 1.0) ** 0.7 * lerpf(0.5, 1.0, clampf(gas, 0.0, 1.0))
 
 
 ## Едва заметный белый выхлоп непрогретого мотора.
@@ -167,6 +166,11 @@ func _make(at: Vector3, box: Vector3, amount: int, lifetime: float, color: Color
 	m.alpha_curve = _curve(life)
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if Mood.live:  # на дороге темно: клубы берут свет мира и фонарей, а не светятся сами
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
+		mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+		mat.backlight_enabled = true
+		mat.backlight = Color(0.7, 0.7, 0.7)
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.vertex_color_use_as_albedo = true
 	mat.albedo_texture = _texture()

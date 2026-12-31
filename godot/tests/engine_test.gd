@@ -8,13 +8,6 @@ const P := Bukhanka.Part
 const FUEL := Canister.Fluid.FUEL
 const WATER := Canister.Fluid.WATER
 const OIL := Canister.Fluid.OIL
-const DT := 1.0 / 120.0
-const FAR := Vector3(2000, 0, 0) ## Здесь ровная бесконечная дорога
-
-
-class Strip extends StaticBody3D:
-	func get_surface(_p: Vector3) -> Vector2:
-		return ProvingGround.ROAD
 
 
 ## Режим езды: средние мощность (Вт), обороты и скорость (м/с).
@@ -26,6 +19,7 @@ class Ride:
 
 var bus: Bukhanka
 var me: NetPlayer
+var _spare := []  ## запасные двери у склада: в счёт деталей не идут
 
 
 func _run() -> void:
@@ -45,8 +39,6 @@ func _run() -> void:
 		await _solder()
 		await _owner()
 		await _coolant_lack()
-	print("ИТОГ: ", "все проверки пройдены" if failed == 0 else "не пройдено: %d" % failed)
-	get_tree().quit(failed)
 
 
 # ---------------------------------------------------------------- Расчёт
@@ -100,13 +92,7 @@ func _at(temp: float, radiator := 1.0, water := 1.0) -> EngineState:
 
 
 func _heat() -> void:
-	var strip := Strip.new()
-	var col := CollisionShape3D.new()
-	col.shape = BoxShape3D.new()
-	(col.shape as BoxShape3D).size = Vector3(400, 1, 6000)
-	strip.add_child(col)
-	strip.position = FAR + Vector3.DOWN * 0.5
-	add_child(strip)
+	_strip(Vector2(400, 6000))
 	robot.on = false  # передачу выбирает тест
 	var driver := car.seat_marker(0).position
 	var man := Vector4(driver.x, driver.y, driver.z, 75)
@@ -254,7 +240,7 @@ func _crash() -> void:
 	check("Задом в стену: цел", car.motor.radiator == 1.0)
 	wall.collision_layer = Net.LAYER_BORDER
 	await _hit_wall(30.0, 1.0)
-	check("Невидимая стена по краю полигона держит, но радиатор цел", car.motor.radiator == 1.0 and absf(car.speed) < 1.0 and car.global_position.z > FAR.z, "%.1f м/с" % car.speed)
+	check("Невидимая стена по краю карты держит, но радиатор цел", car.motor.radiator == 1.0 and absf(car.speed) < 1.0 and car.global_position.z > FAR.z, "%.1f м/с" % car.speed)
 	wall.collision_layer = Net.LAYER_WORLD
 	car.net_parts &= ~(1 << P.RADIATOR)
 	await _hit_wall(25.0, 1.0)
@@ -296,13 +282,15 @@ func _start_game() -> void:
 			get_tree().physics_frame.disconnect(c.callable)  # такт прежней машины
 	for c in get_children():
 		c.free()
-	var main: Node3D = load("res://game/main.tscn").instantiate()
+	var main: Node3D = load("res://game/polygon.tscn").instantiate()
 	add_child(main)
 	await _ticks(2)
+	main.look_pick.select(LookRoll.Mode.PERFECT)  # без заметок об износе, их проверяет look_test
 	(main.get_node(^"HUD/Menu/Local") as Button).pressed.emit()
 	await _ticks(60)
 	bus = get_tree().get_first_node_in_group(&"vehicles") as Bukhanka
 	me = Net.local_player as NetPlayer
+	_spare = get_tree().get_nodes_in_group(&"items").filter(func(i: Node) -> bool: return i is CarPart)
 	var fluids := _cans().map(func(c: Canister) -> int: return c.net_fluid)
 	check("На старте две канистры бензина, одна воды и одна масла, по 20 л", fluids == [FUEL, FUEL, WATER, OIL] and _cans().all(func(c: Canister) -> bool: return c.net_amount == 20.0), str(fluids))
 	check("Вес и имя", _cans()[0].mass == 18.0 and _cans()[2].mass == 23.0 and _cans()[0].display_name == "канистру с бензином (20 л)", _cans()[2].display_name)
@@ -507,7 +495,7 @@ func _filling() -> void:
 	cans[0].drop(me)
 	await _ticks(2)
 	check("Без канистры бочка подсказывает", text.call(fuel) == "Бочка с бензином, нужна канистра")
-	check("Бочки стоят на земле рядом со стартом", fuel.global_position.distance_to(bus.global_position) < 10.0 and absf(fuel.global_position.y - (get_node(^"Main/ProvingGround") as ProvingGround).height(6.0, 85.0)) < 0.1)
+	check("Бочки стоят на земле рядом со стартом", fuel.global_position.distance_to(bus.global_position) < 10.0 and absf(fuel.global_position.y - (get_node(^"Main/Ground") as ForestGround).height(6.0, 85.0)) < 0.1)
 
 
 func _solder() -> void:

@@ -14,13 +14,7 @@ func _run() -> void:
 	await _start_game()
 	if bus and me:
 		_can_and_drum()
-		var strip := Strip.new()
-		var col := CollisionShape3D.new()
-		col.shape = BoxShape3D.new()
-		(col.shape as BoxShape3D).size = Vector3(400, 1, 6000)
-		strip.add_child(col)
-		strip.position = FAR + Vector3.DOWN * 0.5
-		add_child(strip)
+		_strip(Vector2(400, 6000))
 		me.request_seat(bus, 0)
 		await _ticks(5)
 		await _riding()
@@ -30,8 +24,6 @@ func _run() -> void:
 		await _swap()
 		await _store()
 		_copy()
-	print("ИТОГ: ", "все проверки пройдены" if failed == 0 else "не пройдено: %d" % failed)
-	get_tree().quit(failed)
 
 
 # ---------------------------------------------------------------- Расчёт
@@ -151,7 +143,8 @@ func _can_and_drum() -> void:
 	for i in spots.size():
 		for k in i:
 			tight = minf(tight, spots[i].global_position.distance_to(spots[k].global_position))
-	check("Бочки, склад и канистры друг на друге не стоят", spots.size() >= 11 and tight > 0.9 and (get_node(^"Main/ProvingGround") as ProvingGround).get_surface(oil.global_position) == ProvingGround.GRASS, "ближайшие в %.2f м" % tight)
+	var off_road := absf((get_node(^"Main/Ground") as ForestGround).road.nearest(oil.global_position.x, oil.global_position.z).x)
+	check("Бочки, склад и канистры друг на друге не стоят", spots.size() >= 11 and tight > 0.9 and off_road > ForestRoad.HALF_WIDTH + 1.0, "ближайшие в %.2f м, до дороги %.1f м" % [tight, off_road])
 	check("Без канистры бочка подсказывает", _said_by(oil.get_actions(me, use)) == ["Бочка с маслом, нужна канистра"])
 	_take(can)
 	check("Полная", _said_by(oil.get_actions(me, use)) == ["Канистра полная"])
@@ -178,11 +171,11 @@ func _riding() -> void:
 	for i in roundi(60.0 / DT):
 		robot_driver.drive(bus, Vector3(1, 0, 0), DT)
 		await get_tree().physics_frame
-	check("Минута полного газа с переключениями: масло и ресурс целы", bus.oil_share() == 1.0 and bus.engine_health() == 1.0, "%.0f км/ч" % (bus.speed * 3.6))
+	check("Минута полного газа с переключениями: масло и ресурс целы", bus.motor.oil == 1.0 and bus.engine_health() == 1.0, "%.0f км/ч" % (bus.speed * 3.6))
 	_fresh()
 	bus.override_input = Vector3(1, 0, 0)
 	await _drive_for(30.0)
-	check("30 с газа на нейтрали: масло убыло", bus.oil_share() < 0.85 and bus.oil_share() > 0.75, "%.2f" % bus.oil_share())
+	check("30 с газа на нейтрали: масло убыло", bus.motor.oil < 0.85 and bus.motor.oil > 0.75, "%.2f" % bus.motor.oil)
 
 
 func _pressure() -> void:
@@ -331,7 +324,7 @@ func _swap() -> void:
 		check("Снял: ресурс %.1f, масло %.1f, %s" % it, item != null and item.net_state == bits and item.display_name == it[2], "%d, %s" % [item.net_state, item.display_name] if item else "пусто")
 		if item == null:
 			continue
-		check("В машине масла не осталось, и она не жалуется", bus.oil_share() == 0.0 and "масл" not in bus.dash_text() and not bus.oil_pressure_low(), bus.dash_text())
+		check("В машине масла не осталось, и она не жалуется", bus.motor.oil == 0.0 and "масл" not in bus.dash_text() and not bus.oil_pressure_low(), bus.dash_text())
 		item.drop(me)
 		await _ticks(2)
 		var note := "Ресурс %d %%, масло %d %%" % [roundi(it[0] * 100.0), roundi(it[1] * 100.0)]
@@ -342,7 +335,7 @@ func _swap() -> void:
 		await _beside(Vector3(2.0, 0.0, 1.0))
 		me.install_held(bus, P.ENGINE)
 		await _drive_for(0.1)
-		check("Поставил: такой же", bus.has_part(P.ENGINE) and me.net_held == null and _near(bus.engine_health(), it[0], 0.005) and _near(bus.oil_share(), it[1], 0.005) and said.is_empty(), "%.3f, %.3f, %s" % [bus.engine_health(), bus.oil_share(), said])
+		check("Поставил: такой же", bus.has_part(P.ENGINE) and me.net_held == null and _near(bus.engine_health(), it[0], 0.005) and _near(bus.motor.oil, it[1], 0.005) and said.is_empty(), "%.3f, %.3f, %s" % [bus.engine_health(), bus.motor.oil, said])
 	# Остальные детали по-прежнему носят один байт и масла не трогают
 	for it: Array in [[P.BATTERY, "charge"], [P.BELT, "belt"], [P.RADIATOR, "radiator"], [P.FUEL_TANK, "fuel"]]:
 		bus.net_parts = Bukhanka.ALL_PARTS
@@ -372,7 +365,7 @@ func _store() -> void:
 			await _beside(Vector3(2.0, 0.0, 1.0))
 			me.install_held(bus, P.ENGINE)
 			await _ticks(2)
-			check("Поставил новый: ресурс и масло полные", bus.engine_health() == 1.0 and bus.oil_share() == 1.0 and bus.has_part(P.ENGINE))
+			check("Поставил новый: ресурс и масло полные", bus.engine_health() == 1.0 and bus.motor.oil == 1.0 and bus.has_part(P.ENGINE))
 		else:
 			source.perform(me, use, &"return")
 			await _ticks(2)
@@ -391,7 +384,7 @@ func _copy() -> void:
 		bus.motor = S.new()
 		bus.engine_on = false
 		bus._receive(DT)
-		check("Масло %.4f: у чужой копии то же" % it[0], _near(bus.oil_share(), it[0], 0.005) and own == [it[2], it[1], own[2]] and own == [bus.oil_pressure_low(), bus.motor.is_oil_low(), bus.engine_text()], str(own))
+		check("Масло %.4f: у чужой копии то же" % it[0], _near(bus.motor.oil, it[0], 0.005) and own == [it[2], it[1], own[2]] and own == [bus.oil_pressure_low(), bus.motor.is_oil_low(), bus.engine_text()], str(own))
 	# Прежний владелец о давлении уже сказал
 	bus.motor = S.new()
 	bus.motor.oil = 0.2
@@ -402,7 +395,7 @@ func _copy() -> void:
 	bus._dry = false
 	_hud().toast("")
 	bus._take_over()
-	check("Новый владелец продолжает с того же масла", _near(bus.oil_share(), 0.2, 0.005), "%.3f" % bus.oil_share())
+	check("Новый владелец продолжает с того же масла", _near(bus.motor.oil, 0.2, 0.005), "%.3f" % bus.motor.oil)
 	bus._heat_tick(DT)
 	check("И второй раз не говорит", _hud().toast_label.text == "" and bus.oil_pressure_low(), _hud().toast_label.text)
 	bus.net_seats = [0, 0, 0, 0] as Array[int]

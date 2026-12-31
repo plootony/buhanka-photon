@@ -1,0 +1,9 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://props/solid.gdshader" id="s"]
+
+[resource]
+shader = ExtResource("s")
+shader_parameter/tint = Color(0.3, 0.42, 0.38, 1)
+shader_parameter/rough = 0.12
+shader_parameter/porous = 0.0

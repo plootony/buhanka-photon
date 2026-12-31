@@ -1,0 +1,24 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://vehicle/wear_solid.gdshader" id="1_p875j"]
+[ext_resource type="Texture2D" path="res://vehicle/wear_rust.png" id="2_gky2p"]
+[ext_resource type="Texture2D" path="res://vehicle/wear_tile.png" id="3_8k32i"]
+[ext_resource type="Texture2D" path="res://vehicle/model/wear_body.png" id="4_qmflq"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_p875j")
+shader_parameter/wear_map = ExtResource("4_qmflq")
+shader_parameter/rust_map = ExtResource("2_gky2p")
+shader_parameter/tile_map = ExtResource("3_8k32i")
+shader_parameter/tile = 14.0
+shader_parameter/own_uv = true
+shader_parameter/base = Color(0.325, 0.075, 0.125, 1)
+shader_parameter/primer = null
+shader_parameter/rough = 0.3
+shader_parameter/shine = 0.5
+shader_parameter/metal = 0.0
+shader_parameter/glow = null
+shader_parameter/paintable = true
+shader_parameter/moss = 1.0
+shader_parameter/shade = 1.0

@@ -1,0 +1,16 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://props/solid.gdshader" id="s"]
+[ext_resource type="Texture2D" path="res://props/tex/wear.png" id="wear_map"]
+[ext_resource type="Texture2D" path="res://props/tex/rust_color.jpg" id="rust_map"]
+
+[resource]
+shader = ExtResource("s")
+shader_parameter/wear_map = ExtResource("wear_map")
+shader_parameter/rust_map = ExtResource("rust_map")
+shader_parameter/tint = Color(0.30, 0.31, 0.32, 1)
+shader_parameter/stain = Color(0.27, 0.165, 0.115, 1)
+shader_parameter/wear = 0.35
+shader_parameter/metal = 0.1
+shader_parameter/rough = 0.6
+shader_parameter/porous = 0.4

@@ -280,7 +280,7 @@
 | `vehicle/bukhanka.gd` | действия, проверки в `rpc_detach` и `rpc_attach`, `rpc_engine`, выдача в руки, клавиши водителя, `dash_text` |
 | `vehicle/uaz_body.gd` | только параметр обычного газа 0,8 рядом с `crawl_throttle` и подпись к нему |
 | `parts/car_part.gd`, `items/pickup_item.gd` | действия «взять», приём детали при занятых руках |
-| `game/hud.gd`, `game/main.tscn` | строки подсказки с клавишами, кольцо у прицела |
+| `game/hud.gd`, `game/polygon.tscn` | строки подсказки с клавишами, кольцо у прицела |
 | `game/bot.gd` | бот заводит мотор: сам он больше не заведётся |
 | `README.md`, `DOCS/DRIVE2LIVE сетевая архитектура…md` | таблицы клавиш, строка «Мотор» |
 

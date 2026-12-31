@@ -11,6 +11,9 @@ uniform float leaf_gain = 1.0; // хвоя на картинке темнее, �
 uniform float top_gain = 1.55; // сверху видны освещённые макушки, а картинка снята сбоку
 uniform vec3 eye;
 uniform vec4 show = vec4(34.0, 40.0, 145.0, 160.0);
+uniform vec2 stand; // где стоял игрок, когда набирали пачки моделей
+uniform vec3 back = vec3(0.0, 0.0, -2.0); // куда смотрел (x, z) и косинус угла, за которым моделей нет: там картинка сразу
+uniform float crown = 2.5;
 uniform float wet : hint_range(0.0, 1.0) = 0.0;
 uniform float snow : hint_range(0.0, 1.0) = 0.0;
 
@@ -29,6 +32,9 @@ void vertex() {
 	toward = vec3(to.x, 0.0, to.z) / max(far, 0.01);
 	across = vec3(toward.z, 0.0, -toward.x);
 	float come = clamp((far - show.x) / (show.y - show.x), 0.0, 1.0);
+	vec2 off = root.xz - stand;
+	float reach = length(off);
+	if (reach > 9.0 && dot(off, back.xy) < reach * back.z - crown) come = 1.0;
 	float gone = clamp((far - show.z) / (show.w - show.z), 0.0, 1.0);
 	shown = gone > 0.0 ? 1.0 + gone : come;
 	column = floor(INSTANCE_CUSTOM.g * cells.x + 0.5);

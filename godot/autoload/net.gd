@@ -6,6 +6,7 @@ extends Node
 signal session_started
 signal session_failed(reason: String)
 
+const KEY_NAMES := {KEY_SPACE: "Пробел", KEY_COMMA: ",", KEY_PERIOD: "."} ## Остальные подписывает Godot
 const MAX_PLAYERS := 4
 const LOCAL_ID := 1 ## Номер игрока в локальном тесте
 
@@ -15,7 +16,9 @@ const LAYER_PLAYERS := 2    # тела игроков
 const LAYER_INTERIOR := 4   # отсеки салонов (неподвижные копии, далеко под картой)
 const LAYER_INTERACT := 8   # зоны Interactable, их видит только луч взаимодействия
 const LAYER_ITEMS := 16     # свободные предметы и бочки
-const LAYER_BORDER := 32    # невидимые стены по краю полигона, колёса их не видят
+const LAYER_HOUSE := 64     # стены домов: камера погони за них не заходит
+const LAYER_BORDER := 32    # невидимые стены по краю карты, колёса их не видят
+const LAYER_RAIL := 128     # отбойник, вместе с LAYER_BORDER: кузов держит, колёса его не видят, а удар о него — настоящий
 
 var nickname := "Игрок"
 var offline := false            # локальный тест: один игрок, к серверам не обращаемся
@@ -36,7 +39,7 @@ func start(room_name: String, nick: String) -> void:
 		session_failed.emit("впишите App ID: Project Settings → Fusion → Connection → app_id")
 		return
 	nickname = nick if nick != "" else "Игрок"
-	_room_name = room_name if room_name != "" else "drive2live"
+	_room_name = room_name
 	# user_id должен быть уникальным, ник может совпадать.
 	Fusion.connect_to_photon("%s_%d" % [nickname, randi() % 1000000])
 
@@ -126,6 +129,9 @@ func _setup_input() -> void:
 	_bind(&"crouch", KEY_C)  # пешком; за рулём та же C — блокировка
 	_bind(&"view", KEY_V)
 	_bind(&"free_camera", KEY_B)
+	_bind(&"grade", KEY_F1)  # панель цвета и времени суток, только на дороге
+	_bind(&"fps", KEY_F3)  # график времени кадра, работает везде, см. game/fps_graph.gd
+	_bind(&"help", KEY_TAB)  # удержать — все клавиши на экране
 	_bind(&"sound", KEY_P)  # работает и в меню, см. game/hud.gd; N занята камерой бота
 	# Действия: что именно делает клавиша, решает взгляд, см. interaction/action_hold.gd
 	_bind(&"use", KEY_F)
@@ -145,6 +151,11 @@ func _setup_input() -> void:
 	_bind(&"toggle_4wd", KEY_Z)
 	_bind(&"toggle_low", KEY_X)
 	_bind(&"toggle_lock", KEY_C)
+	_bind(&"lights", KEY_L)
+	_bind(&"high_beam", KEY_K)
+	_bind(&"turn_left", KEY_COMMA)
+	_bind(&"turn_right", KEY_PERIOD)
+	_bind(&"hazard", KEY_H)
 	_bind(&"respawn", KEY_T)
 	_bind(&"reset_mud", KEY_M)
 
@@ -172,9 +183,8 @@ func key_name(action: StringName) -> String:
 	var ev: InputEvent = InputMap.action_get_events(action)[0]
 	if ev is InputEventMouseButton:
 		return "ЛКМ"
-	if (ev as InputEventKey).physical_keycode == KEY_SPACE:
-		return "Пробел"
-	return OS.get_keycode_string((ev as InputEventKey).physical_keycode)
+	var key := (ev as InputEventKey).physical_keycode
+	return KEY_NAMES[key] if KEY_NAMES.has(key) else OS.get_keycode_string(key)
 
 
 ## Подождать после получения владения, прежде чем менять сетевые поля.

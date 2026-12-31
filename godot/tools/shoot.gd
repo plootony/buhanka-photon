@@ -38,7 +38,7 @@ func _world() -> void:
 	sky.sky_horizon_color = Color(0.72, 0.77, 0.8)
 	sky.ground_horizon_color = Color(0.72, 0.77, 0.8)
 	sky.ground_bottom_color = Color(0.25, 0.25, 0.2)
-	var env := Environment.new()  # как в game/main.tscn
+	var env := Environment.new()  # как в game/polygon.tscn
 	env.background_mode = Environment.BG_SKY
 	env.sky = Sky.new()
 	env.sky.sky_material = sky

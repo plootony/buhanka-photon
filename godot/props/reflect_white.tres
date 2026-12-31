@@ -1,0 +1,8 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://props/reflector.gdshader" id="s"]
+
+[resource]
+shader = ExtResource("s")
+shader_parameter/tint = Color(0.8, 0.78, 0.7, 1)
+shader_parameter/gain = 1.6

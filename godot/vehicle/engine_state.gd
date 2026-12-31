@@ -28,6 +28,8 @@ const BOIL := 103.0 ## Выше вода выкипает, °C
 const BOIL_RATE := 0.01 ## л/с на каждый градус выше
 const LEAK_BELOW := 0.9 ## Радиатор с меньшей исправностью течёт
 const LEAK_RATE := 6.0 ## У разбитого полностью, л/мин
+const FUEL_LOW := 0.1 ## Предупреждение водителю, доля бака
+const CHARGE_LOW := 0.2 ## и доля заряда
 const HOT := 105.0 ## Предупреждение водителю, °C
 const WEAK := Vector2(112.0, 125.0) ## Мотор начинает слабеть и осталась половина, °C
 const STALL := 130.0 ## Глохнет, °C
@@ -68,6 +70,7 @@ const CRANK_MIN := 0.1 ## С меньшим зарядом стартер не �
 const CHARGE_TIME := 300.0 ## Полная зарядка на средних оборотах, с
 const CHARGE_RPM := 2250.0 ## На меньших оборотах заряжает медленнее
 const DRAIN_TIME := 360.0 ## Без генератора зажигание съедает полный заряд, с
+const LAMP_TIME := 1800.0 ## Фары при заглушенном моторе съедают полный заряд, с
 const CLUTCH_ENERGY := 140000.0 ## Трение, которое раскалит холодный диск сцепления докрасна, Дж
 const CLUTCH_COOLING := 12.0 ## Диск остывает втрое за столько секунд, почти совсем — за 35
 const CLUTCH_HOT := 0.5 ## С этого нагрева он горит: изнашивается и держит хуже
@@ -227,6 +230,12 @@ func can_crank() -> bool:
 
 func crank() -> void:
 	charge = maxf(charge - CRANK, 0.0)
+
+
+## Свет при заглушенном моторе. share — сколько тока берут лампы, доля от фар (CarLights.load_share).
+func use_lamps(dt: float, running: bool, share: float) -> void:
+	if not running:
+		charge = maxf(charge - share * dt / LAMP_TIME, 0.0)
 
 
 ## Мотор раскалён: холодная вода ему навредит.

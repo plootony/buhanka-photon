@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cah86kxn7mfg1"
+path="res://.godot/imported/shine_mip.glsl-abe5130d0b5ae5e5208e8b53aaa84559.res"
+
+[deps]
+
+source_file="res://vehicle/shine_mip.glsl"
+dest_files=["res://.godot/imported/shine_mip.glsl-abe5130d0b5ae5e5208e8b53aaa84559.res"]
+
+[params]
+

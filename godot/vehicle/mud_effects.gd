@@ -1,5 +1,5 @@
 extends Node3D
-## Брызги из-под колёс и грязь, которая налипает на колёса и кузов.
+## Брызги из-под колёс, грязь, которая налипает на колёса и кузов, и вид мокрых колёс (сколько на них воды, считает car_water.gd).
 ## Работает у всех игроков по одним и тем же сетевым данным машины. Сколько грязи налипло,
 ## считает владелец и отдаёт в net_dirt, поэтому опоздавший видит уже грязную машину.
 
@@ -16,7 +16,8 @@ var _body_mat: Array[ShaderMaterial] = []
 var _wheel_mat: Array[ShaderMaterial] = []
 var _hub_mat: Array[ShaderMaterial] = [] ## Ступицы FL, FR и задний мост: свои, вырез и сплющивание шины их не касаются
 var _mesh := {} ## Материал слоя → его деталь
-var _built := DisplayServer.get_name() == "headless" ## Шейдер слоя уже собран: до этого слой висит и на чистой машине
+@onready var _water: CarWater = $"../Water"
+var _built := DisplayServer.get_name() == "headless" ## Шейдеры слоя и мокрой шины уже собраны: до этого они стоят и на чистой сухой машине
 
 
 func _ready() -> void:
@@ -26,22 +27,27 @@ func _ready() -> void:
 	_cover(_car.get_node(^"BodyMesh"), to_physics)
 	for hinge: Node3D in _car.get_node(^"Doors").get_children():
 		_cover(hinge.get_node(^"Mesh"), to_physics * hinge.transform)
+	var front: MeshInstance3D = _car.get_node(^"PlateFront")
+	var rear: MeshInstance3D = _car.get_node(^"Doors/Door3/PlateRear")
+	_cover(front, to_physics * front.transform)
+	_cover(rear, to_physics * (rear.get_parent() as Node3D).transform * rear.transform)
 	for wheel: String in ["FL", "FR", "RL", "RR"]:
 		_wheel_mat.append(_layer(_car.get_node("Chassis/Wheel_" + wheel)))
 		_spray.append(_make_spray())
 	for part: String in ["Hub_FL", "Hub_FR", "Axle_R"]:  # конец ступицы виден в центре колеса: пачкается вместе с ним (задние ступицы — часть моста)
 		_hub_mat.append(_layer(_car.get_node("Chassis/" + part)))
 	# Видеокарта собирает шейдер при первом показе, это полсекунды. Пусть соберёт сразу, как машина попала в кадр, а не в первой луже
-	var seen := VisibleOnScreenNotifier3D.new()
-	seen.aabb = AABB(Vector3(-0.5, 0.8, -0.5), Vector3(1.0, 1.0, 2.5))  # вперёд до стекла: видно и водителю, который смотрит на дорогу
-	seen.screen_entered.connect(_on_seen.bind(seen), CONNECT_ONE_SHOT)
-	add_child(seen)
+	if not _built:
+		(_car.get_node(^"Chassis/Wheel_FL") as MeshInstance3D).extra_cull_margin = 10000.0  # водителю колёс не видно, а шейдер шины собрать надо
+		_warm_up()
 
 
-func _on_seen(seen: Node) -> void:
-	seen.queue_free()
+## Рамка FirstSeen — вперёд до стекла: видно и водителю, который смотрит на дорогу. Её ждёт и car_spray.gd.
+func _warm_up() -> void:
+	await ($"../FirstSeen" as VisibleOnScreenNotifier3D).screen_entered
 	await RenderingServer.frame_post_draw
 	_built = true
+	_car.wheels[0].extra_cull_margin = 0.0
 
 
 func _layer(mesh: MeshInstance3D) -> ShaderMaterial:
@@ -55,7 +61,6 @@ func _layer(mesh: MeshInstance3D) -> ShaderMaterial:
 func _cover(mesh: MeshInstance3D, to_car: Transform3D) -> void:
 	var mat := _layer(mesh)
 	mat.set_shader_parameter("by_height", true)
-	mat.set_shader_parameter("cab_half", 0.93)
 	mat.set_shader_parameter("to_car", to_car)
 	_body_mat.append(mat)
 
@@ -67,11 +72,25 @@ func wheel_layer(i: int) -> ShaderMaterial:
 
 ## Показать, сколько грязи на детали. На чистой слой не рисуется вовсе; порог — как в шейдере.
 func show_dirt(mat: ShaderMaterial, dirt: float) -> void:
-	mat.set_shader_parameter("dirt", dirt)
+	TireLook.set_param(mat, &"dirt", dirt)
 	var layer: ShaderMaterial = mat if dirt >= 0.001 or not _built else null
 	var mesh: MeshInstance3D = _mesh[mat]
 	if mesh.material_overlay != layer:
 		mesh.material_overlay = layer
+
+
+## Показать воду на колёсах; грязь на мокром колесе и его ступице тоже сырая.
+func _show_wet() -> void:
+	for i in 4:
+		TireLook.soak(_car.wheels[i], _car.tire_state(i), _water.wet[i], not _built)
+		TireLook.set_param(_wheel_mat[i], &"wet", _water.wet[i])
+	for i in 3:
+		TireLook.set_param(_hub_mat[i], &"wet", _at_hub(_water.wet, i))
+
+
+## Значение для ступиц FL, FR и заднего моста: он один на оба колеса.
+func _at_hub(by_wheel: PackedFloat32Array, i: int) -> float:
+	return by_wheel[i] if i < 2 else (by_wheel[2] + by_wheel[3]) / 2.0
 
 
 func clean() -> void:
@@ -86,7 +105,7 @@ func _physics_process(dt: float) -> void:
 		for i in 4:
 			wheel_dirt[i] = ((_car.net_dirt >> (8 + i * 6)) & 63) / 63.0
 	for i in 4:
-		var in_mud: bool = _car.sink[i] > 0.03 and _car.on_ground[i]
+		var in_mud: bool = _car.sink[i] > UazBody.MUDDY and _car.on_ground[i]
 		var spin := _car.slip_speed[i]
 		var roll := _car.omega[i] * _car.wheel_radius
 		var power := clampf((absf(spin) - 0.5) / 7.0, 0.0, 1.0) + clampf((absf(roll) - 2.5) / 12.0, 0.0, 0.5)
@@ -112,9 +131,10 @@ func _physics_process(dt: float) -> void:
 			wheel_dirt[i] = maxf(wheel_dirt[i] - absf(_car.omega[i]) * dt * 0.0012, minf(wheel_dirt[i], 0.35))
 		show_dirt(_wheel_mat[i], wheel_dirt[i])
 	for i in 3:
-		show_dirt(_hub_mat[i], wheel_dirt[i] if i < 2 else (wheel_dirt[2] + wheel_dirt[3]) / 2.0)
+		show_dirt(_hub_mat[i], _at_hub(wheel_dirt, i))
 	for mat in _body_mat:
 		show_dirt(mat, body_dirt)
+	_show_wet()
 	if mine:
 		var packed := roundi(body_dirt * 255.0)
 		for i in 4:

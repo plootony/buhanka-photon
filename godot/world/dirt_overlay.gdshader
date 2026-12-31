@@ -4,24 +4,11 @@ render_mode blend_mix, depth_draw_never, cull_back;
 #include "res://vehicle/tire.gdshaderinc"
 uniform float dirt : hint_range(0.0, 1.0) = 0.0;
 uniform bool by_height = false;
-uniform float cab_half = 0.8; // полуширина салона, куда грязь не попадает
+const float CAB_HALF = 0.93; // полуширина салона, куда грязь не попадает
 uniform mat4 to_car = mat4(1.0); // из координат детали в оси машины
 varying vec3 local;
 varying vec3 facing;
 varying float radius;
-
-float hash(vec3 p) {
-	uvec3 q = uvec3(ivec3(p) + 4096) * uvec3(1597334677u, 3812015801u, 2798796415u);
-	uint n = (q.x ^ q.y ^ q.z) * 1597334677u;
-	return float(n >> 8u) / 16777215.0;
-}
-float noise(vec3 p) {
-	vec3 i = floor(p), f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(
-		mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
-		mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
-}
 
 void vertex() { local = (to_car * vec4(VERTEX, 1.0)).xyz; facing = mat3(to_car) * NORMAL; radius = length(VERTEX.yz); if (!by_height) VERTEX = squash(VERTEX); }
 
@@ -36,7 +23,7 @@ void fragment() {
 		// В салон грязь не попадает: там детали внутри кузова и стенки, повёрнутые внутрь
 		bool room = local.y > 0.84 && abs(local.x) < 1.03 && local.z > -2.1 && local.z < 2.2;
 		// к углам кузова уже
-		bool deep = abs(local.x) < cab_half - max(0.0, abs(local.z) - 1.78) * 0.42 && local.z > -1.95 && local.z < 2.0 && local.y < 2.1;
+		bool deep = abs(local.x) < CAB_HALF - max(0.0, abs(local.z) - 1.78) * 0.42 && local.z > -1.95 && local.z < 2.0 && local.y < 2.1;
 		bool inward = local.y > 0.74 && abs(local.x) < 1.03 && abs(local.z) < 2.3 && dot(facing.xz, local.xz) < 0.0;
 		// Ниша горловины бака (FUEL в tools/uaz452.py) глубже стенки, но снаружи: её свод и полка повёрнуты к точке перед проёмом, а кожух в салоне — от неё
 		vec3 mouth = vec3(sign(local.x) * 1.02, 0.86, local.x < 0.0 ? -0.025 : -0.508) - local;
@@ -52,8 +39,8 @@ void fragment() {
 	float fine = noise(local * 45.0) * 0.6 + noise(local * 110.0) * 0.4;
 	float n = big * 0.55 + fine * 0.45;
 	float a = smoothstep(1.0 - amount, 1.0 - amount + 0.28, n + 0.12) * step(0.001, dirt);
-	ALBEDO = mix(vec3(0.085, 0.058, 0.036), vec3(0.17, 0.12, 0.078), fine);
-	ROUGHNESS = 0.75;
+	ALBEDO = darker(mix(vec3(0.085, 0.058, 0.036), vec3(0.17, 0.12, 0.078), fine), 1.0 - 0.6 * wet);
+	ROUGHNESS = 0.75 - 0.3 * wet * (1.0 - 0.5 * fine);
 	SPECULAR = 0.3;
 	ALPHA = a * 0.96;
 }

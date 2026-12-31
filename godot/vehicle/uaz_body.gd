@@ -34,7 +34,6 @@ const FRAME := Transform3D(Basis(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0,
 @export var travel_bump := Vector2(0.136, 0.199)
 @export var travel_droop := Vector2(0.082, 0.034)
 @export var bump_stop := 5.0e6 ## Отбойник: сила растёт как квадрат сжатия, Н/м²
-@export var anti_roll_front := 0.0 ## Стабилизатор, Н/м. На УАЗ-452 его не было
 @export var spring_base := Vector2(0.40, 0.545) ## От середины моста до рессоры (перед, зад), м
 @export var roll_center := 0.40 ## Высота, на которой мост держит кузов вбок, м
 
@@ -122,9 +121,11 @@ var omega := PackedFloat32Array([0, 0, 0, 0])
 var slip := PackedFloat32Array([0, 0, 0, 0]) ## 1 = предел сцепления, больше = скольжение
 var on_ground := PackedByteArray([0, 0, 0, 0])
 var sink := PackedFloat32Array([0, 0, 0, 0]) ## Насколько колесо ниже исходной поверхности грязи, м
+const MUDDY := 0.03 ## Глубже этого колесо в грязи, м
 var slip_speed := PackedFloat32Array([0, 0, 0, 0]) ## Пробуксовка, м/с (плюс — газ, минус — юз)
 var axle_load := PackedFloat32Array([0, 0]) ## Вес, который лежит на мостах, а не на колёсах, Н
-var mud: MudField
+var muds: Array[MudField] = [] ## Все поля грязи карты; место в списке — номер поля в пакетах
+var mud: MudField ## Ближайшее к машине: сразу в двух она не бывает
 
 ## Если задано, управление берётся отсюда, а не с клавиатуры (для тестов):
 ## Vector3(газ/тормоз -1..1, руль -1..1 вправо, ручник 0..1)
@@ -141,8 +142,8 @@ var _steer_angle := PackedFloat32Array([0, 0, 0, 0])
 var _shift_timer := 0.0
 var _clutch_out := false ## Сцепление выжато, пока падают обороты после включения 4×4 или блокировки
 var _last_links := -1 ## Что было включено тик назад: 1 — 4×4, 2 — блокировка
-var _parts := {}
-var _rest := {}
+var _rest := {} ## Колесо, ступица, мост → как стоит в покое
+var _reach := {} ## Рессора, амортизатор → высота; кардан → длина, м
 var _hub_v := PackedFloat32Array([0, 0, 0, 0]) ## Вертикальная скорость колёс, м/с
 var _last_reach := PackedFloat32Array([NAN, NAN, NAN, NAN])
 var _axle_push := PackedFloat32Array([0, 0]) ## Чем земля и грязь подпирают мост снизу, Н
@@ -158,21 +159,29 @@ const ROLL_LOAD := 1.5 ## Во сколько раз труднее раскру
 const RAY_ANGLES: Array[float] = [-60.0, -40.0, -20.0, 0.0, 20.0, 40.0, 60.0]
 const RAY_ROWS: Array[float] = [-0.07, 0.07]
 
-const PARTS: Array[String] = ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR", "Axle_F", "Axle_R", "Hub_FL", "Hub_FR",
-	"ArmF", "PropF", "PropR", "SpringF_L", "SpringF_R", "ShockF_L", "ShockF_R", "LeafR_L", "LeafR_R", "ShockR_L", "ShockR_R"]
-## Есть не у каждой модели: у ржавой спереди рессоры вместо рычагов
-const OPTIONAL: Array[String] = ["ArmF", "ShockF_L", "ShockF_R", "ShockR_L", "ShockR_R"]
-
 @onready var chassis: Node3D = $Chassis
+@onready var wheels: Array[MeshInstance3D] = [$Chassis/Wheel_FL, $Chassis/Wheel_FR, $Chassis/Wheel_RL, $Chassis/Wheel_RR]
+@onready var _hubs: Array[MeshInstance3D] = [$Chassis/Hub_FL, $Chassis/Hub_FR]
+@onready var _axles: Array[MeshInstance3D] = [$Chassis/Axle_F, $Chassis/Axle_R]
+@onready var _springs: Array[Array] = [ ## Рессоры и амортизаторы, перед и зад
+	[$Chassis/SpringF_L, $Chassis/SpringF_R, $Chassis/ShockF_L, $Chassis/ShockF_R],
+	[$Chassis/LeafR_L, $Chassis/LeafR_R, $Chassis/ShockR_L, $Chassis/ShockR_R]]
+@onready var _arm: MeshInstance3D = $Chassis/ArmF
+@onready var _prop_front: MeshInstance3D = $Chassis/PropF
+@onready var _prop_rear: MeshInstance3D = $Chassis/PropR
 
 
-## Вызвать из _ready машины.
+## Вызвать из _ready машины, когда модели уже подменены на полные: отсюда размеры деталей.
 func _setup_physics() -> void:
 	can_sleep = false
-	for n in ["FL", "FR", "RL", "RR"]:
-		_hub.append(_part("Wheel_" + n).position)
-	for n in PARTS:
-		_part(n)
+	for n in wheels:
+		_hub.append(n.position)
+	for n in wheels + _hubs + _axles:
+		_rest[n] = n.transform
+	for n: MeshInstance3D in _springs[0] + _springs[1]:
+		_reach[n] = -n.mesh.get_aabb().position.y
+	_reach[_prop_front] = -_prop_front.mesh.get_aabb().position.z
+	_reach[_prop_rear] = _prop_rear.mesh.get_aabb().end.z
 	_kerb_mass = mass
 	_kerb_com = center_of_mass
 	_kerb_inertia = inertia
@@ -185,7 +194,21 @@ func _setup_physics() -> void:
 		_static_load[i] = mass * G * 0.5 * (front_share if i < 2 else 1.0 - front_share)
 	_ray.exclude = [get_rid()]
 	_ray.collision_mask = 1
-	mud = get_tree().get_first_node_in_group(&"mud")
+	muds = MudField.all(get_tree())
+	if not muds.is_empty():
+		mud = muds[0]
+
+
+## Какое поле грязи сейчас под машиной. Зовут раз в тик владелец и зрители.
+func _pick_mud() -> void:
+	if muds.size() < 2:
+		return
+	var least := INF
+	for field in muds:
+		var d := field.distance_squared(global_position)
+		if d < least:
+			least = d
+			mud = field
 
 
 ## Люди и груз: x, y, z — место внутри машины, w — вес в кг.
@@ -216,6 +239,11 @@ func frame() -> Transform3D:
 ## Стоит ли колесо на месте. Без него машина опирается на барабан.
 func has_wheel(i: int) -> bool:
 	return tire_state(i) != Tire.NONE
+
+
+## Колесо катится по твёрдому.
+func on_hard(i: int) -> bool:
+	return on_ground[i] and has_wheel(i) and sink[i] <= MUDDY
 
 
 func _all_wheels() -> bool:
@@ -251,19 +279,9 @@ func _inertia(i: int) -> float:
 	return wheel_inertia
 
 
-func _part(n: String) -> Node3D:
-	if not _parts.has(n):
-		var node := chassis.get_node_or_null(n) as Node3D
-		if node == null and n in OPTIONAL:
-			return null
-		assert(node != null, "В модели нет детали " + n)
-		_parts[n] = node
-		_rest[n] = node.transform
-	return _parts[n]
-
-
 ## Один тик физики. Зовёт только владелец машины.
 func _simulate(dt: float) -> void:
+	_pick_mud()
 	speed = -frame().basis.z.dot(linear_velocity)
 	_read_controls(dt)
 	_shift_timer = maxf(_shift_timer - dt, 0.0)
@@ -366,19 +384,23 @@ func _free_spot(t: Transform3D) -> Transform3D:
 	box.size = Vector3(2.2, 2.4, 4.9)
 	var room := PhysicsShapeQueryParameters3D.new()
 	room.shape = box
-	room.collision_mask = Net.LAYER_ITEMS | Net.LAYER_BORDER
-	room.exclude = [get_rid()]
+	room.collision_mask = Net.LAYER_WORLD | Net.LAYER_ITEMS | Net.LAYER_BORDER
 	for back: float in [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, -4.0, -6.0, -8.0, -10.0, -12.0]:
 		var at := t.origin + t.basis.z * back
 		var down := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 4.0, at + Vector3.DOWN * 8.0, 1, [get_rid()])
 		var ground := space.intersect_ray(down)
+		while not ground.is_empty() and not ground.collider.has_method(&"get_surface"):  # верх ствола или бревно, земля ниже
+			down.exclude = down.exclude + [ground.rid]
+			ground = space.intersect_ray(down)
 		if ground.is_empty():
 			continue
+		room.exclude = [get_rid(), ground.rid]
 		room.transform = Transform3D(t.basis, ground.position + Vector3.UP * 1.7)
 		if space.intersect_shape(room, 1).is_empty():
 			var y: float = ground.position.y + 0.6
-			if mud and mud.contains(ground.position):
-				y = maxf(y, mud.surface(at.x, at.z) + 0.3)
+			var field := MudField.under(get_tree(), ground.position)
+			if field:
+				y = maxf(y, field.surface(at.x, at.z) + 0.3)
 			return Transform3D(t.basis, Vector3(at.x, y, at.z))
 	return t
 
@@ -542,7 +564,6 @@ func _solve_suspension(dt: float) -> Array:
 		var bump := travel_bump[a]
 		var droop := travel_droop[a]
 		var k := spring_front if a == 0 else spring_rear
-		var bar := anti_roll_front if a == 0 else 0.0
 		var cos_l: float = 1.0 if contacts[l] == null else maxf(contacts[l].normal.dot(up), 0.3)
 		var cos_r: float = 1.0 if contacts[r] == null else maxf(contacts[r].normal.dot(up), 0.3)
 		# Боковая сила давит на мост внизу, а кузов держится за него выше: мост кренится сам
@@ -561,8 +582,8 @@ func _solve_suspension(dt: float) -> Array:
 			var vr := _hub_v[r] - body_v[r]
 			var vm := (vl + vr) * 0.5
 			var vd := (vr - vl) * 0.5 * lever
-			var fl := _spring_force(a, _static_load[l], k, mid - dif, vm - vd) - dif * 2.0 * bar
-			var fr := _spring_force(a, _static_load[r], k, mid + dif, vm + vd) + dif * 2.0 * bar
+			var fl := _spring_force(a, _static_load[l], k, mid - dif, vm - vd)
+			var fr := _spring_force(a, _static_load[r], k, mid + dif, vm + vd)
 			var nl := _tire_load(l, reach[l] + (ground_v[l] - body_v[l]) * time - travel[l], ground_v[l] - _hub_v[l])
 			var nr := _tire_load(r, reach[r] + (ground_v[r] - body_v[r]) * time - travel[r], ground_v[r] - _hub_v[r])
 			_hub_v[l] += (nl * cos_l + ext_l - fl * (1.0 + lever) * 0.5 - fr * (1.0 - lever) * 0.5) / unsprung_mass * h
@@ -714,7 +735,7 @@ func _cast_wheel(i: int, space: PhysicsDirectSpaceState3D, xf: Transform3D) -> C
 				best.point = hit.position
 				best.normal = hit.normal
 				best.terrain = hit.collider.has_method("get_surface")
-				if hit.collider.has_method("get_surface"):
+				if best.terrain:
 					var s: Vector2 = hit.collider.get_surface(hit.position)
 					best.grip = s.x
 					best.rolling = s.y
@@ -1044,33 +1065,23 @@ func _update_visuals(dt: float) -> void:
 		var mid := (travel[l] + travel[r]) * 0.5
 		var tilt := (travel[r] - travel[l]) / (2.0 * half)
 		var roll := Basis(Vector3.BACK, atan(tilt))
-		var tag := "F" if axle == 0 else "R"
-		var rest: Transform3D = _rest["Axle_" + tag]
-		_parts["Axle_" + tag].transform = Transform3D(roll * rest.basis, rest.origin + Vector3.UP * mid)
+		var rest: Transform3D = _rest[_axles[axle]]
+		_axles[axle].transform = Transform3D(roll * rest.basis, rest.origin + Vector3.UP * mid)
 		for i in [l, r]:
 			_spin[i] = fposmod(_spin[i] + omega[i] * dt, TAU)
-			var suffix: String = tag + ("L" if i == l else "R")
 			var lift := Vector3.UP * travel[i]
 			var turn := roll * Basis(Vector3.UP, -_steer_angle[i])
-			var wr: Transform3D = _rest["Wheel_" + suffix]
-			_parts["Wheel_" + suffix].transform = Transform3D(
-				turn * Basis(Vector3.RIGHT, -_spin[i]) * wr.basis, wr.origin + lift)
+			rest = _rest[wheels[i]]
+			wheels[i].transform = Transform3D(turn * Basis(Vector3.RIGHT, -_spin[i]) * rest.basis, rest.origin + lift)
 			if axle == 0:
-				var hr: Transform3D = _rest["Hub_" + suffix]
-				_parts["Hub_" + suffix].transform = Transform3D(turn * hr.basis, hr.origin + lift)
-		for n in (["SpringF_L", "SpringF_R", "ShockF_L", "ShockF_R"] if axle == 0
-				else ["LeafR_L", "LeafR_R", "ShockR_L", "ShockR_R"]):
-			if not _parts.has(n):
-				continue
-			var node: MeshInstance3D = _parts[n]
-			var height := -node.mesh.get_aabb().position.y
-			node.scale.y = maxf((height - mid - tilt * node.position.x) / height, 0.08)
+				rest = _rest[_hubs[i]]
+				_hubs[i].transform = Transform3D(turn * rest.basis, rest.origin + lift)
+		for n: MeshInstance3D in _springs[axle]:
+			var height: float = _reach[n]
+			n.scale.y = maxf((height - mid - tilt * n.position.x) / height, 0.08)
 	var front := (travel[FL] + travel[FR]) * 0.5
 	var rear := (travel[RL] + travel[RR]) * 0.5
-	if _parts.has("ArmF"):
-		_parts["ArmF"].rotation.x = asin(clampf(front / 0.8, -0.5, 0.5))
+	_arm.rotation.x = asin(clampf(front / 0.8, -0.5, 0.5))
 	# Кардан качается вокруг раздатки так, чтобы дальний конец шёл за мостом
-	var to_front: float = -_parts["PropF"].mesh.get_aabb().position.z
-	var to_rear: float = _parts["PropR"].mesh.get_aabb().end.z
-	_parts["PropF"].rotation.x = asin(clampf(front / to_front, -0.5, 0.5))
-	_parts["PropR"].rotation.x = -asin(clampf(rear / to_rear, -0.5, 0.5))
+	_prop_front.rotation.x = asin(clampf(front / _reach[_prop_front], -0.5, 0.5))
+	_prop_rear.rotation.x = -asin(clampf(rear / _reach[_prop_rear], -0.5, 0.5))

@@ -5,7 +5,7 @@
 Свои модели: положите в godot/vehicle/model/units.glb объекты с теми же именами (Engine, Fan, Belt, Radiator, Battery,
 FuelTank, Clutch), начало координат как здесь, вперёд по ходу машины — +Z в Godot (−Y в Blender). Затем импорт и extract_model.gd.
 """
-import bpy, bmesh, os, sys, math
+import bpy, os, sys, math
 from mathutils import Matrix, Vector
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -45,6 +45,7 @@ for q, color, metal, rough in (("steel", (.20, .19, .18), .35, .5), ("lining", (
 SLOTS = list(MATS)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import meshkit as mk
+import wear
 from meshkit import V, F, loft, tube, turned, bolts, box, soft, done
 mk.setup(MATS, FULL)
 
@@ -280,12 +281,15 @@ def copper(col, h):
 
 
 SKIN = [bpy.data.objects[q] for q in ("Engine", "Fan", "Radiator", "Battery", "FuelTank")]
+KINDS = wear.slots(SKIN, MATS)
 mk.unwrap(SKIN)
 NODES = [mk.shade(MATS[q], LOOK[q], IMG, MEAN, copper if q == "copper" else None) for q in LOOK]
 MAPS = mk.bake_maps(NODES, SIZE, "units")
-SKINMAT = mk.skin("Units", MAPS, SKIN)
+mk.skin("Units", MAPS, SKIN)
 used = sum(p.area for o in SKIN for p in o.data.polygons)
 print("Текстура", SIZE, "поверхность %.2f м2" % used)
+
+wear.make(SKIN, KINDS, SIZE, SKIN[0].data.uv_layers[0].name, os.path.join(os.path.dirname(OUT), "wear_units.png"), SKIN)      # маска износа, развёртка та же
 
 # ------------------------------------------------------------------ Диск сцепления 225×150, ось — Z
 # Без общей текстуры и только после запекания: иначе он затенил бы двигатель и весь атлас стал бы другим.

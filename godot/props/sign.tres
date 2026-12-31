@@ -1,0 +1,10 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://props/sign.gdshader" id="s"]
+[ext_resource type="Texture2D" path="res://props/tex/signs.png" id="color_map"]
+[ext_resource type="Texture2D" path="res://props/tex/wear.png" id="wear_map"]
+
+[resource]
+shader = ExtResource("s")
+shader_parameter/color_map = ExtResource("color_map")
+shader_parameter/wear_map = ExtResource("wear_map")

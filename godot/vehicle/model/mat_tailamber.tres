@@ -1,17 +1,13 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="ShaderMaterial" format=3]
 
-[ext_resource type="Texture2D" path="res://vehicle/model/bukhanka_tail_s.png" id="1_jxpdi"]
+[ext_resource type="Shader" path="res://vehicle/lamp.gdshader" id="s"]
+[ext_resource type="Texture2D" path="res://vehicle/model/bukhanka_tail_s.png" id="tex"]
 
 [resource]
 resource_name = "TailAmber"
 render_priority = -1
-transparency = 1
-cull_mode = 2
-albedo_texture = ExtResource("1_jxpdi")
-roughness = 0.06
-emission_enabled = true
-emission = Color(0.18974829, 0.18974829, 0.18974829, 1)
-emission_operator = 1
-emission_texture = ExtResource("1_jxpdi")
-texture_filter = 5
-metadata/_gltf_primary_texture_coord = 0
+shader = ExtResource("s")
+shader_parameter/tex = ExtResource("tex")
+shader_parameter/glow = Color(1, 0.30, 0.01, 1)
+shader_parameter/center = Vector3(0.85, 0.99, 0)
+shader_parameter/radius = 0.036

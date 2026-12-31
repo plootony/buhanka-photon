@@ -2,11 +2,6 @@ extends "res://tests/drive_test.gd"
 ## Сверка с заводскими данными УАЗ-452 на ровной бесконечной дороге. Источники — DOCS/УАЗ-452 паспорт и физика.md
 ##   godot --headless --fixed-fps 120 --path godot tests/spec_test.tscn
 
-class Strip extends StaticBody3D:
-	func get_surface(_p: Vector3) -> Vector2:
-		return ProvingGround.ROAD
-
-
 var strip: Strip
 
 
@@ -56,14 +51,7 @@ func fact(title: String, real: String, ok: bool, now: String) -> void:
 
 
 func _run() -> void:
-	strip = Strip.new()
-	var col := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(400, 1, 6000)
-	col.shape = box
-	strip.add_child(col)
-	strip.position = Vector3(2000, -0.5, 0)
-	add_child(strip)
+	strip = _strip(Vector2(400, 6000))
 	await _ticks(2)
 
 	await line(false)
@@ -121,5 +109,3 @@ func _run() -> void:
 			lo = minf(lo, p.x)
 			hi = maxf(hi, p.x)
 	fact("Радиус поворота по внешнему колесу", "6,0 м", absf((hi - lo) * 0.5 - 6.0) < 0.4, "%.1f м" % ((hi - lo) * 0.5))
-	print("ИТОГ: ", "все проверки пройдены" if failed == 0 else "не пройдено: %d" % failed)
-	get_tree().quit(failed)

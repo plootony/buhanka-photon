@@ -19,6 +19,8 @@ const UNIT_MESHES: Array[Mesh] = [
 
 const COVER_MESH := preload("res://vehicle/model/hood.res")
 const FAN_MESH := preload("res://vehicle/model/fan.res")
+const PLATE := preload("res://vehicle/plate.tscn")
+const PLATE_AT := Transform3D(Vector3(-0.99985, 0, -0.017497), Vector3(0.0010652, 0.99815, -0.060868), Vector3(0.017465, -0.060878, -0.99799), Vector3(-0.4524, 0.14, 0.0038))
 
 ## Номер из Bukhanka.Part. Задаётся при спавне и больше не меняется.
 var net_part := -1:
@@ -40,6 +42,15 @@ var net_state := 0:
 		net_state = v
 		if is_node_ready():
 			_build()
+
+## Износ (число PartLook), уезжает с машины вместе с деталью. 0 — новая.
+var net_look := 0:
+	set(v):
+		if net_look == v:
+			return
+		net_look = v
+		if is_node_ready():
+			_show_look()
 
 var _light_mesh: Mesh  ## по ней размеры, даже если показана полная модель
 
@@ -81,6 +92,10 @@ func _build() -> void:
 		fan.mesh = Gfx.mesh(FAN_MESH)
 		fan.position = Vector3(0.0, 0.0975, 0.363)
 		$Mesh.add_child(fan)
+	if net_part == Bukhanka.Part.DOOR_3 and not $Mesh.has_node(^"Plate"):
+		var plate := PLATE.instantiate() as MeshInstance3D  # номер привинчен к задней левой двери, место — как в bukhanka.tscn
+		plate.transform = PLATE_AT
+		$Mesh.add_child(plate)
 	var solid: Shape3D
 	var turn := Basis.IDENTITY
 	if wheel:
@@ -98,6 +113,16 @@ func _build() -> void:
 		s.transform = Transform3D(turn, center)
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	center_of_mass = center
+	_show_look()
+
+
+## После _build: до него меша ещё нет.
+func _show_look() -> void:
+	if net_part < 0:
+		return
+	PartLook.apply($Mesh, [net_look])
+	if $Mesh.has_node(^"Fan"):
+		PartLook.apply($Mesh/Fan, [net_look])
 
 
 ## net_state новой детали со склада.
@@ -112,7 +137,7 @@ func share() -> float:
 
 func get_actions(player: Node, it: Interactable) -> Array:
 	var out := super(player, it)
-	var wear := Bukhanka.wear_text(net_part, share(), (net_state >> 8 & 255) / 255.0)
+	var wear := PartCare.note(net_look, Bukhanka.wear_text(net_part, share(), (net_state >> 8 & 255) / 255.0))
 	if out and wear and not is_instance_valid(net_holder):
 		out.append(ActionHold.note(wear, it))
 	return out

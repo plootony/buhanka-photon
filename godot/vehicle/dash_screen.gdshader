@@ -3,6 +3,7 @@ shader_type spatial;
 render_mode specular_disabled;
 
 uniform bool power = true;
+uniform float light = 1.0;
 uniform float fuel : hint_range(0.0, 1.0) = 0.5;
 uniform float temp : hint_range(0.0, 1.0) = 0.5;  // доля шкалы
 uniform int odometer = 835;                       // км
@@ -97,9 +98,9 @@ void fragment() {
 	ink = max(ink, max(number(p, vec2(35.6, 19.0), 8.2, odometer, 4), number(p, vec2(30.4, 9.0), 6.0, trip, 1)));
 	ink = max(ink, letters(p));
 	vec2 e = abs(UV - 0.5) * 2.0;
-	vec3 back = vec3(0.090, 0.380, 0.062) * (1.0 - 0.22 * dot(e, e));
+	vec3 back = vec3(0.190, 0.300, 0.062) * (1.0 - 0.22 * dot(e, e));
 	vec3 lit = mix(back, vec3(0.004, 0.030, 0.006), ink * 0.94);
-	ALBEDO = power ? lit * 0.35 : vec3(0.020, 0.028, 0.020);
-	EMISSION = power ? lit : vec3(0.0);
+	ALBEDO = power ? lit * 0.25 : vec3(0.020, 0.028, 0.020);
+	EMISSION = power ? lit * light : vec3(0.0);
 	ROUGHNESS = 0.3;
 }

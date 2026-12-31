@@ -1,6 +1,7 @@
 class_name ForestRoad
 extends RefCounted
 ## Ось лесной дороги: идёт вдоль Z, x задан плавной кривой по точкам. Для любой точки даёт расстояние вбок и путь вдоль.
+## Просека к полигону — такая же ось, только вдоль X: она живёт в ForestGround.spur, x и z в ней поменяны местами.
 ## За краями карты дорога продолжается прямо, чтобы там её было видно.
 
 const HALF_WIDTH := 2.0 ## Половина проезжей части, м
@@ -20,7 +21,7 @@ var _way := PackedFloat32Array() ## Путь от z = 0, м; растёт к ф�
 var _y := PackedFloat32Array() ## Высота местности
 
 
-func _init() -> void:
+func _init(points := POINTS, profile := PROFILE) -> void:
 	var n := int(2.0 * Z_MAX / STEP) + 1
 	_x.resize(n)
 	_y.resize(n)
@@ -31,8 +32,8 @@ func _init() -> void:
 	raw_x.resize(n)
 	raw_y.resize(n)
 	for i in n:
-		raw_x[i] = _line(POINTS, i * STEP - Z_MAX)
-		raw_y[i] = _line(PROFILE, i * STEP - Z_MAX)
+		raw_x[i] = _line(points, i * STEP - Z_MAX)
+		raw_y[i] = _line(profile, i * STEP - Z_MAX)
 	_x = _smooth(raw_x, 5.0)
 	_y = _smooth(raw_y, 3.0)
 	for i in n:

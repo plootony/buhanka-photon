@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://jw2moherjcad"
+path="res://.godot/imported/grass_pick.glsl-bdc52569564c03e8e9ceef6da1ead853.res"
+
+[deps]
+
+source_file="res://cover/grass_pick.glsl"
+dest_files=["res://.godot/imported/grass_pick.glsl-bdc52569564c03e8e9ceef6da1ead853.res"]
+
+[params]
+

@@ -19,6 +19,7 @@ import meshkit as mk
 import uaz452 as U
 import door_fit as fit
 import tire_map as tm
+import wear
 from uaz452 import lerp_table as T
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -414,7 +415,7 @@ for part in [body] + list(doors.values()):
     for c in cutters:
         boolean(part, c, "DIFFERENCE")
 
-LEFT, RIGHT, FRONT_, REAR_, ROOF = Vector((1, 0, 0)), Vector((-1, 0, 0)), Vector((0, -1, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
+LEFT, RIGHT, REAR_, ROOF = Vector((1, 0, 0)), Vector((-1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 
 
 def flat_uv(p, view):
@@ -2712,7 +2713,7 @@ for sg in (1, -1):
 parts["Body"].append(mk.done("Filler", label="BODY", fix=False))
 
 
-def door_panel(group, at, cols, mat="panel"):
+def door_panel(at, cols, mat="panel"):
     """Обивка двери изнутри: гладкий винил на винтах по всей двери ниже окна. at(u, H, d) — точка на d от стенки внутрь;
     cols: место по длине, низ и верх панели."""
     out = at(cols[1][0], cols[1][2] - 100, .05) - at(cols[1][0], cols[1][2] - 100, 0)
@@ -2759,7 +2760,7 @@ for sg, dn in ((1, "Door0"), (-1, "Door1")):      # перед панели ид
     top = lambda X: min(1408, T([(b_, a_) for a_, b_ in U.DOOR_LINE if a_ >= 800], X - 62) - 10)      # перед — вдоль края двери
     cols = [(X, over(X), top(X)) for X in ((404, 411, 440, 475, 510, 545, 590, 630, 664) if FULL else (404, 411, 440, 475, 510, 545, 590, 664))] \
         + [(X, 928, 1408) for X in ((672, 790, 910, 1030, 1160, 1278, 1285) if FULL else (672, 790, 1030, 1278, 1285))]
-    door_panel(dn, at, cols)
+    door_panel(at, cols)
     # места — по снимкам заводских машин: рычажок ближе к переднему краю, стеклоподъёмник под ним, ремень наискось за ними.
     # Вперёд и вверх от рычажка обшивка загибается внутрь: сдвинешь его туда — кончик уйдёт в неё
     q, n, a, b = on_door(at, 710, 1236)
@@ -2769,12 +2770,12 @@ for sg, dn in ((1, "Door0"), (-1, "Door1")):      # перед панели ид
     fit.strap(lambda u, h, at_=at: on_door(at_, u, h)[:2], (856, 1374), (1020, 1157))
     close_card(dn)
 at = lambda X, H, d: on_side(X, H, -1, -(W0 + d))[0]
-door_panel("Door2", at, [(X, 742, 1404) for X in ((1950, 1957, 2110, 2260, 2405, 2550, 2700, 2856, 2863) if FULL else (1950, 1957, 2260, 2550, 2856, 2863))])
+door_panel(at, [(X, 742, 1404) for X in ((1950, 1957, 2110, 2260, 2405, 2550, 2700, 2856, 2863) if FULL else (1950, 1957, 2260, 2550, 2856, 2863))])
 fit.lever(*on_door(at, 2690, 1220), 42)                    # тот же рычажок, но лежит: вперёд и чуть вверх
 close_card("Door2")
 for sg, dn in ((1, "Door3"), (-1, "Door4")):
     at = lambda S, H, d, s=sg: on_rear(s * S, H, -(W0 + d))[0]
-    door_panel(dn, at, [(S, 742, 1396) for S in (28, 35, 190, 370, 550, 698, 705)])
+    door_panel(at, [(S, 742, 1396) for S in (28, 35, 190, 370, 550, 698, 705)])
     if sg > 0:
         q, n, a, b = on_door(at, 95, 1200)
         fit.lever(q, n, -a, b, 42)            # от стыка створок к петлям и чуть вверх
@@ -3819,6 +3820,10 @@ def clean_inside():
                 deep = [SKIN.find_nearest(me.vertices[i].co)[3] for i in p.vertices]
                 inner = max(deep) > (.010 if arch_thin(X, H) else .045) and not (o == body and arch_gap(X, H) < 25) and H > 735 and X > 200
                 black = o == body and X < 170 and gr["h0"] - 20 < H < gr["h1"] + 10 and abs(p.center.x) < T([(gr["h0"], gr["bottom"] + 12), (gr["h1"], gr["top"] + 12)], H) / 1000     # края проёма решётки
+            if o == body and p.center.z > 1.74 and abs(p.normal.z) > .3:
+                inner, black = SKIN.find_nearest(p.center)[3] > .02, False     # крыша и потолок — по глубине, а не по нормали: узкие грани на стыке рядов вывернуты
+                if (p.normal.z > 0) == inner:
+                    p.flip()
             if inner or black:
                 p.material_index = len(me.materials) - (1 if black else 2)
                 n += 1
@@ -3903,6 +3908,100 @@ def smooth_outside(o):
     me.normals_split_custom_set(new)
 
 
+def smooth_ceiling(o, spread=.035):
+    """Потолок изнутри: где ряды крыши сходятся, грани длинные и узкие, и на глянце их нормали дают складки веером.
+    Берём среднюю нормаль потолка вокруг точки; к стенкам и проёмам сглаживание сходит на нет."""
+    from mathutils.kdtree import KDTree
+    me, slot = o.data, o.data.materials.find(MATS["clean"].name)
+    top = [p for p in me.polygons if p.material_index == slot and p.normal.z < -.3 and p.center.z > 1.74]
+    dots = []
+    for p in top:                                  # точки по всей грани поровну: у длинной середина далеко от углов
+        a = me.vertices[p.vertices[0]].co
+        for i, j in zip(p.vertices[1:], p.vertices[2:]):
+            b, c = me.vertices[i].co, me.vertices[j].co
+            m = max(1, math.ceil(max((b - a).length, (c - a).length, (c - b).length) / .012))
+            area = (b - a).cross(c - a).length / 2 / (m * m)
+            dots += [(a.lerp(b, (u + 1 / 3) / m) + (c - a) * ((v + 1 / 3) / m), p.normal * area) for u in range(m) for v in range(m - u)]
+    tree = KDTree(len(dots))
+    for k, (co, _) in enumerate(dots):
+        tree.insert(co, k)
+    tree.balance()
+    new, known, n_ = [c.vector.copy() for c in me.corner_normals], {}, 0
+    for p in top:
+        v = [me.vertices[i].co for i in p.vertices]
+        thin = p.area * 2 < .008 * max((a - b).length for a, b in zip(v, v[1:] + v[:1]))
+        for l in p.loop_indices:
+            i = me.loops[l].vertex_index
+            if i not in known:
+                known[i] = sum((dots[k][1] * math.exp(-(d / spread) ** 2 / 2) for _, k, d in tree.find_range(me.vertices[i].co, spread * 2.5)), Vector()).normalized()
+            t = min(1, max(0, (-known[i].z - .55) / .3))
+            if known[i].dot(p.normal) > .93 or thin:
+                new[l] = new[l].lerp(known[i], t * t * (3 - 2 * t)).normalized()
+                n_ += 1
+    print("BODY %-6s потолок: сглажено углов граней %d из %d" % (o.name, n_, sum(len(p.vertices) for p in top)))
+    me.normals_split_custom_set(new)
+
+
+def relay_ceiling(o, x=.36, y0=-1.345, y1=-1.235):
+    """Потолок над козырьками переложить ровной сеткой по той же форме: там сходятся ряды крыши, и от десятков граней шириной
+    в доли миллиметра на глянце видны складки, а в potato — щёлка."""
+    from mathutils.geometry import delaunay_2d_cdt
+    me, slot, step = o.data, o.data.materials.find(MATS["clean"].name), .035 if FULL else .08
+    old = {}
+    for p in me.polygons:
+        for l in p.loop_indices:
+            old.setdefault(tuple(me.vertices[me.loops[l].vertex_index].co), []).append((p.normal.copy(), me.corner_normals[l].vector.copy()))
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    zone = set()
+    for f in bm.faces:
+        q = [v.co for v in f.verts]
+        if f.material_index == slot and min(c.z for c in q) > 1.86 and min(c.x for c in q) < x and max(c.x for c in q) > -x \
+                and min(c.y for c in q) < y1 and max(c.y for c in q) > y0:
+            zone.add(f)
+    for _ in range(9):                             # где край касается сам себя — расширить участок
+        pinch = {v for f in zone for v in f.verts if sum(sum(f in zone for f in e.link_faces) == 1 for e in v.link_edges) > 2}
+        if not pinch:
+            break
+        zone |= {f for v in pinch for f in v.link_faces if f.material_index == slot}
+    flat = BVHTree.FromPolygons([v.co for v in bm.verts], [[v.index for v in f.verts] for f in zone])
+    rim = [e for e in bm.edges if sum(f in zone for f in e.link_faces) == 1]
+    vs = list({v for e in rim for v in e.verts})
+    if any(sum(e in v.link_edges for e in rim) != 2 for v in vs):
+        raise RuntimeError("потолок: край участка — не простое кольцо")
+    at, pts = {v: k for k, v in enumerate(vs)}, [v.co.xy for v in vs]
+    lo, hi = [min(q[i] for q in pts) for i in (0, 1)], [max(q[i] for q in pts) for i in (0, 1)]
+    ends = [(e.verts[0].co.xy, e.verts[1].co.xy) for e in rim]
+    away = lambda q: min((a.lerp(b, max(0, min(1, (q - a).dot(b - a) / max((b - a).length_squared, 1e-12)))) - q).length for a, b in ends)
+    grid = [Vector((lo[0] + (i + j % 2 / 2) * step, lo[1] + j * step * .866)) for j in range(int((hi[1] - lo[1]) / step / .866) + 1) for i in range(int((hi[0] - lo[0]) / step) + 1)]
+    grid = [q for q in grid if away(q) > step * .45]
+    out, _, fs, orig, _, _ = delaunay_2d_cdt(pts + grid, [(at[e.verts[0]], at[e.verts[1]]) for e in rim], [], 1, 1e-7)
+    if len(out) != len(pts) + len(grid):
+        raise RuntimeError("потолок: края участка пересеклись")
+    made = {}
+    for k, q in enumerate(out):
+        i = orig[k][0]
+        if i < len(vs):
+            made[k] = vs[i]
+        elif any(k in f for f in fs):
+            made[k] = bm.verts.new((q.x, q.y, flat.ray_cast(Vector((q.x, q.y, 1.76)), Vector((0, 0, 1)))[0].z))
+    n_ = len(zone)
+    bmesh.ops.delete(bm, geom=list(zone), context="FACES_ONLY")
+    for f in fs:
+        g = bm.faces.new([made[k] for k in f])
+        g.material_index, g.smooth = slot, True
+        g.normal_update()
+        if g.normal.z > 0:
+            g.normal_flip()
+    bmesh.ops.delete(bm, geom=[e for e in bm.edges if not e.link_faces], context="EDGES")
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+    bm.to_mesh(me)
+    bm.free()
+    print("BODY %-6s потолок над козырьками: граней было %d, стало %d" % (o.name, n_, len(fs)))
+    me.normals_split_custom_set([max(old.get(tuple(me.vertices[me.loops[l].vertex_index].co), [(p.normal, p.normal)]), key=lambda q: q[0].dot(p.normal))[1]
+                                 for p in me.polygons for l in p.loop_indices])
+
+
 def simplify(o, pick, deg):
     """Potato: убрать лишнее деление на почти плоских местах там, где pick(грань, слот). Наружную краску и торцы не трогать:
     на длинных треугольниках запекание и освещение дают пятна."""
@@ -3934,8 +4033,10 @@ for dn in ("Door0", "Door1"):
 if not FULL:
     for o_ in [body] + list(doors.values()):
         simplify(o_, lambda f, k: k == "clean" and SKIN.find_nearest(f.calc_center_median())[1].dot(f.normal) < -.3, 3)
+relay_ceiling(body)
 for o_ in [body] + list(doors.values()):
     smooth_outside(o_)
+smooth_ceiling(body)
 bpy.data.objects.remove(skin_ref)
 
 
@@ -4364,7 +4465,7 @@ def bake(name, objs, size, importance=None, look={}):
                     p.material_index = ms.find(MATS["paint"].name)
 
 
-def flat(objs):
+def flat():
     """Без запекания (NOBAKE=1): ровный цвет слотов, чтобы быстро посмотреть форму."""
     for k, m in MATS.items():
         m.use_nodes = True
@@ -4374,8 +4475,11 @@ def flat(objs):
         b.inputs["Roughness"].default_value = .6
 
 
+OUT = os.path.join(ROOT, "godot", "vehicle", "model_ultra" if FULL else "model", "bukhanka.glb")
+WORN, LOWER = [*final.values(), chassis["Wheel"][0]], [o for o, _ in chassis.values() if o.name != "Wheel"]
+KINDS = wear.slots(WORN + LOWER, MATS)           # запоминаются до запекания: потом слоты сливаются в один материал
 if os.environ.get("NOBAKE"):
-    flat(final)
+    flat()
 else:
     shocks = [o for n, (o, _) in chassis.items() if n.startswith("Shock")]      # здесь они в осях физики, выше места: верх торчит в пол и даёт пятно
     for o in shocks:
@@ -4430,13 +4534,16 @@ if not os.environ.get("NOBAKE"):
         if k in GLOW and not FULL:
             b.inputs["Emission Color"].default_value = (*col, 1)
             b.inputs["Emission Strength"].default_value = GLOW[k]
+if not os.environ.get("NOBAKE"):                    # маски износа: у кузова, дверей, кожуха и диска — своя развёртка, у ходовой — та же, что у краски
+    wear.unwrap(WORN, KINDS, SIZE)
+    wear.make(WORN, KINDS, SIZE, "Wear", os.path.join(os.path.dirname(OUT), "wear_body.png"), WORN[-1:], LOWER)
+    wear.make(LOWER, KINDS, SIZE // 2, "UVMap", os.path.join(os.path.dirname(OUT), "wear_chassis.png"), LOWER)
 for m in list(bpy.data.materials):
     if m.users == 0:
         bpy.data.materials.remove(m)
 
 total = sum(len(p.vertices) - 2 for o in bpy.data.objects for p in o.data.polygons)
 print("TOTAL", total)
-OUT = os.path.join(ROOT, "godot", "vehicle", "model_ultra" if FULL else "model", "bukhanka.glb")
 if os.environ.get("OUT_DIR"):
     OUT = os.path.join(os.environ["OUT_DIR"], "bukhanka.glb")
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(os.environ["OUT_DIR"], "body_test.blend"))

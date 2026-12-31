@@ -7,12 +7,12 @@ extends Node
 ## Остальное (тени, эффекты, полные модели) включают сцены, когда видят Gfx.ultra.
 
 const LIGHT_MODELS := "res://vehicle/model/"
-const CAR_LAYER := 2 ## Слой отрисовки машины: по нему mirror_world отличает её от мира вокруг
 const FULL_MODELS := "res://vehicle/model_ultra/" ## Их может не быть: собираются tools/build_*.py -- full
 
 ## Настройки проекта, которые отличаются в ultra.
 const ULTRA := {
 	"graphics/ultra": true,
+	"graphics/ultra_version": 2,  # поменялись числа ниже — прибавьте единицу: старый override.cfg игра перепишет сама
 	"application/run/max_fps": 0,  # частоту держит vsync
 	"display/window/size/window_width_override": 1920,
 	"display/window/size/window_height_override": 1080,
@@ -20,28 +20,27 @@ const ULTRA := {
 	"display/window/stretch/aspect": "expand",
 	"rendering/renderer/rendering_method": "forward_plus",
 	"rendering/textures/default_filters/anisotropic_filtering_level": 4,
-	"rendering/anti_aliasing/quality/msaa_3d": 2,
+	"rendering/anti_aliasing/quality/msaa_3d": 0,  # края сглаживает TAA, под него сделаны трава, лес и отражения
+	"rendering/anti_aliasing/quality/use_taa": true,
 	"rendering/anti_aliasing/quality/use_debanding": true,
-	"rendering/lights_and_shadows/directional_shadow/size": 8192,
-	"rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality": 4,
-	"rendering/environment/ssao/quality": 3,
-	"rendering/environment/ssao/half_size": false,
-	"rendering/environment/ssil/quality": 3,
-	"rendering/mesh_lod/lod_change/threshold_pixels": 0.5,
-	"rendering/reflections/reflection_atlas/reflection_count": 4,  # проб всего две (mirror_world), а место в видеопамяти занимают все
+	"rendering/lights_and_shadows/directional_shadow/size": 2048,
+	"rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality": 2,
+	"rendering/lights_and_shadows/positional_shadow/atlas_16_bits": false,  # иначе в свете фар по асфальту бежит рябь
 }
 
-var ultra := false
+var ultra: bool = ProjectSettings.get_setting("graphics/ultra", false) ## Известно сразу, а не в _ready: главная сцена создаётся раньше него
 
-var _models := {}  # держим полные модели в памяти, чтобы машина не подвисала при появлении
+var _models := {} ## Имя файла → полная модель. Все сразу в памяти, чтобы машина не подвисала при появлении
 
 
 func _ready() -> void:
-	ultra = ProjectSettings.get_setting("graphics/ultra", false)
+	if ultra and DisplayServer.get_name() != "headless" and ProjectSettings.get_setting("graphics/ultra_version", 1) != ULTRA["graphics/ultra_version"]:
+		_refresh()
 	if ultra and has_full_models():
+		# Не load_threaded_request: у моделей общие материалы, и потоки загрузчика Godot изредка ждали друг друга вечно. Да и быстрее не было
 		for file in ResourceLoader.list_directory(FULL_MODELS):
 			if file.ends_with(".res"):
-				ResourceLoader.load_threaded_request(FULL_MODELS + file)
+				_models[file] = load(FULL_MODELS + file)
 
 
 func has_full_models() -> bool:
@@ -53,13 +52,7 @@ func has_full_models() -> bool:
 func mesh(light: Mesh) -> Mesh:
 	if not ultra or light == null or not light.resource_path.begins_with(LIGHT_MODELS):
 		return light
-	var path := FULL_MODELS + light.resource_path.get_file()
-	if not _models.has(path):
-		if not ResourceLoader.exists(path):
-			return light
-		var asked := ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE
-		_models[path] = ResourceLoader.load_threaded_get(path) if asked else load(path)
-	return _models[path]
+	return _models.get(light.resource_path.get_file(), light)
 
 
 ## Заменить лёгкие модели на полные у всех мешей внутри узла.
@@ -67,6 +60,43 @@ func upgrade(root: Node) -> void:
 	if ultra:
 		for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D"):
 			mi.mesh = mesh(mi.mesh)
+
+
+## Пачка одинаковых предметов, 16 чисел на каждый: матрица по строкам и свои данные (INSTANCE_CUSTOM).
+## OpenGL без цвета пачки портит цвет вершин, поэтому в potato добавляется белый.
+func batch(model: Mesh, data: PackedFloat32Array) -> MultiMesh:
+	var m := MultiMesh.new()
+	m.transform_format = MultiMesh.TRANSFORM_3D
+	m.use_custom_data = true
+	m.use_colors = not ultra
+	m.mesh = model
+	m.instance_count = data.size() / 16
+	if ultra:
+		m.buffer = data
+		return m
+	var wide := PackedFloat32Array()
+	wide.resize(data.size() / 16 * 20)
+	wide.fill(1.0)
+	var to := 0
+	for i in data.size():
+		wide[to] = data[i]
+		to += 5 if i % 16 == 11 else 1
+	m.buffer = wide
+	return m
+
+
+## Пачка одинаковых предметов по их местам. Узел стоит у первого: числа от него точнее, чем от начала карты.
+func batch_at(model: Mesh, places: Array) -> MultiMeshInstance3D:
+	var m := MultiMesh.new()
+	m.transform_format = MultiMesh.TRANSFORM_3D
+	m.mesh = model
+	m.instance_count = places.size()
+	var node := MultiMeshInstance3D.new()
+	node.multimesh = m
+	node.position = places[0].origin
+	for i in places.size():
+		m.set_instance_transform(i, Transform3D(places[i].basis, places[i].origin - node.position))
+	return node
 
 
 ## Свет и эффекты сцены.
@@ -94,10 +124,10 @@ func setup_world(env: Environment, sun: DirectionalLight3D) -> void:
 	env.fog_sky_affect = 0.0
 
 
-## Отражённый свет в салоне: с тенями солнце туда почти не попадает, и мотора не видно.
+## Отражённый свет в салоне полигона (у дороги свет в кабине свой, vehicle/car_lights.gd): с тенями солнце туда почти не попадает, и мотора не видно.
 ## Лампы внутри кузова и без теней: наружные стенки повёрнуты от них и не светятся.
 func light_cabin(car: Node3D) -> void:
-	if not ultra:
+	if not ultra or Mood.live:
 		return
 	for at: Vector3 in [Vector3(0, 1.85, 1.15), Vector3(0, 1.9, -0.9)]:
 		var lamp := OmniLight3D.new()
@@ -113,42 +143,34 @@ func light_cabin(car: Node3D) -> void:
 		car.add_child(lamp)
 
 
-## Лак кузова отражает землю и горизонт вокруг, а не одно небо. Снимок делается над крышей и без самой машины; в движении обновляется сам,
-## по одной стороне за кадр. Вторая проба, внутри кузова, пустая: в салоне остаётся прежнее отражение неба.
-func mirror_world(car: Node3D) -> void:
-	if not ultra:
-		return
-	for node: VisualInstance3D in car.find_children("*", "VisualInstance3D", true, false):
-		if not node is Light3D:
-			node.layers = CAR_LAYER
-	var outer := ReflectionProbe.new()
-	outer.size = Vector3(7, 6, 8)
-	outer.position = Vector3(0, 1.6, 0)
-	outer.origin_offset = Vector3(0, 0.9, 0)
-	outer.max_distance = 150.0
-	outer.cull_mask = ~CAR_LAYER & 0xFFFFF
-	outer.enable_shadows = false
-	outer.blend_distance = 0.5
-	var inner := ReflectionProbe.new()
-	inner.size = Vector3(1.7, 1.26, 3.8)
-	inner.position = Vector3(0, 1.42, 0)
-	inner.cull_mask = 0
-	inner.blend_distance = 0.02
-	for probe: ReflectionProbe in [outer, inner]:
-		probe.reflection_mask = CAR_LAYER
-		probe.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
-		car.add_child(probe)
+## override.cfg записан прежней версией игры: пишем заново, а что можно, ставим сразу, без перезапуска.
+func _refresh() -> void:
+	var err := _write_ultra()
+	if err != OK:
+		push_warning("override.cfg старый, обновить не удалось: %s" % error_string(err))
+	var root := get_tree().root
+	root.msaa_3d = ULTRA["rendering/anti_aliasing/quality/msaa_3d"]
+	root.use_taa = ULTRA["rendering/anti_aliasing/quality/use_taa"]
+	root.use_debanding = ULTRA["rendering/anti_aliasing/quality/use_debanding"]
+	root.positional_shadow_atlas_16_bits = ULTRA["rendering/lights_and_shadows/positional_shadow/atlas_16_bits"]
+	root.mesh_lod_threshold = 1.0
+	RenderingServer.directional_shadow_atlas_set_size(ULTRA["rendering/lights_and_shadows/directional_shadow/size"], true)
+	RenderingServer.directional_soft_shadow_filter_set_quality(ULTRA["rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality"])
+
+
+func _write_ultra() -> Error:
+	var cfg := ConfigFile.new()
+	for key: String in ULTRA:
+		var cut := key.find("/")
+		cfg.set_value(key.left(cut), key.substr(cut + 1), ULTRA[key])
+	return cfg.save(override_path())
 
 
 ## Выбрать графику и перезапустить игру. Возвращает текст ошибки или пусто.
 func switch_to(want_ultra: bool) -> String:
 	var path := override_path()
 	if want_ultra:
-		var cfg := ConfigFile.new()
-		for key: String in ULTRA:
-			var cut := key.find("/")
-			cfg.set_value(key.left(cut), key.substr(cut + 1), ULTRA[key])
-		var err := cfg.save(path)
+		var err := _write_ultra()
 		if err != OK:
 			return "не удалось записать %s (%s)" % [path, error_string(err)]
 	elif FileAccess.file_exists(path):

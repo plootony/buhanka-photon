@@ -10,7 +10,7 @@ const TREE_GAP := 2.3 ## Ближе деревья не стоят
 const LOW_CELL := 4.0 ## Кусты и молодняк
 const FILL := 0.5 ## Общая густота деревьев: больше — чаще лес
 const DEAD_CELL := 9.0 ## Пни, брёвна, камни
-const BORDER := 98.5 ## Дальше стены: туда не дойти, столкновения не нужны
+const GLADE := Vector2(3.0, 11.0) ## Опушка вокруг площадки полос: на этих метрах от неё лес набирает густоту
 const DRIVE := 2.3 ## Полоса над дорогой, куда ветки не заходят, от оси, м
 
 
@@ -42,9 +42,9 @@ func _init(ground: ForestGround, forest_seed: int, whole := true) -> void:
 	_sort.frequency = 0.013
 	_sort.fractal_octaves = 2
 	if whole:
-		var n := ceili((ProvingGround.HALF + ForestGround.APRON) / TILE)
-		for tz in range(-n, n):
-			for tx in range(-n, n):
+		var seen := ForestGround.LAND.grow(ForestGround.APRON)
+		for tz in range(floori(seen.position.y / TILE), ceili(seen.end.y / TILE)):
+			for tx in range(floori(seen.position.x / TILE), ceili(seen.end.x / TILE)):
 				build_tile(Vector2i(tx, tz))
 
 
@@ -59,23 +59,22 @@ func build_tile(tile: Vector2i) -> Array:
 	return items
 
 
-func count(kinds: Array) -> int:
+## Сколько растений этих видов на участке карты.
+func count(kinds: Array, area := ForestGround.LAND) -> int:
 	var n := 0
 	for items: Array in tiles.values():
 		for item: Item in items:
-			if item.kind in kinds and absf(item.at.origin.x) < ProvingGround.HALF and absf(item.at.origin.z) < ProvingGround.HALF:
+			if item.kind in kinds and area.has_point(Vector2(item.at.origin.x, item.at.origin.z)):
 				n += 1
 	return n
 
 
 ## Отпечаток леса: совпал у двух компьютеров — лес у них один.
-func fingerprint(solid_only := false) -> int:
+func fingerprint() -> int:
 	var sum := 0
 	for tile: Vector2i in tiles:
 		var line := _mix(tile.x * 73856093 ^ tile.y * 19349663)
 		for item: Item in tiles[tile]:
-			if solid_only and item.radius <= 0.0:
-				continue
 			for v: Vector3 in [item.at.origin, item.at.basis.x, item.at.basis.z]:
 				line = _mix(line ^ (roundi(v.x * 1000.0) * 1000003 + roundi(v.y * 1000.0) * 10007 + roundi(v.z * 1000.0)))
 			line = _mix(line ^ (item.kind * 16 + item.variant))
@@ -86,7 +85,12 @@ func fingerprint(solid_only := false) -> int:
 ## Густота 0..1: чаща, прогалина, опушка у дороги.
 func density(x: float, z: float) -> float:
 	var d := smoothstep(-0.34, 0.12, _dense.get_noise_2d(x, z))
-	return d * (1.0 - _ground.clearing(x, z))
+	return d * (1.0 - _ground.clearing(x, z)) * (1.0 - glade(x, z))
+
+
+## Поляна полигона: 1 — деревьев нет, к 0 лес постепенно густеет.
+static func glade(x: float, z: float) -> float:
+	return 1.0 - smoothstep(GLADE.x, GLADE.y, ProvingLanes.outside(x - ProvingLanes.AT.x, z))
 
 
 ## Сырость 0..1: в сырых местах ели, на сухих сосны.
@@ -153,9 +157,13 @@ static func _species(pick: float, thick: float, wet: float, from_road: float) ->
 	return ForestPlants.Kind.BIRCH if pick < birch else ForestPlants.Kind.SPRUCE if pick < birch + spruce else ForestPlants.Kind.PINE
 
 
-## Ветки не свисают над проездом, площадками и грязью.
+## Ветки не свисают над проездом, площадками, полосами полигона и грязью.
 func _is_free(x: float, z: float, wide: float) -> bool:
-	if absf(_ground.road.nearest(x, z).x) < DRIVE + maxf(wide, 0.9):
+	var side := DRIVE + maxf(wide, 0.9)
+	if absf(_ground.road.nearest(x, z).x) < side or ProvingLanes.outside(x - ProvingLanes.AT.x, z) < wide:
+		return false
+	var spur := _ground.spur_at(x, z)
+	if spur.y > 0.0 and absf(spur.x) < side:
 		return false
 	var clear := _ground.clearing(x, z) > 0.05
 	return not clear and _ground.mud_depth(x, z) <= 0.0
@@ -194,7 +202,7 @@ func _put(kind: ForestPlants.Kind, variant: int, x: float, z: float, turn: Basis
 
 ## Столкновение нужно только там, куда можно дойти.
 func _solid(item: Item, radius: float, length: float) -> void:
-	if maxf(absf(item.at.origin.x), absf(item.at.origin.z)) < BORDER + 1.0:
+	if ForestGround.LAND.grow(-0.5).has_point(Vector2(item.at.origin.x, item.at.origin.z)):
 		item.radius = radius
 		item.length = length
 

@@ -10,6 +10,9 @@ extends Node3D
 ## ячейки уходят остальным готовыми значениями (не приращениями), по 2 байта на ячейку.
 ## Поэтому карты не расходятся, а опоздавший получает снимок изменённых плиток.
 ## Пакеты возит машина (bukhanka.gd), здесь только упаковка: collect(), snapshot(), apply().
+##
+## Полей на карте может быть сколько угодно. Они не пересекаются, между соседними — не меньше длины машины (5 м).
+## Землю под собой поле ищет рядом: узел Ground с методом height(x, z).
 
 @export var size := Vector2(19.0, 56.0) ## Размер участка, м (центр — в позиции узла)
 @export var cell := 0.1 ## Шаг сетки, м
@@ -31,6 +34,7 @@ const TILE := 16
 const STEP_Y := 0.0037 ## Точность высоты в пакете, м (один байт, до 0,94 м над дном)
 const SEND_EVERY := 0.12 ## Одну плитку шлём не чаще, с
 const PACKET := 900 ## Размер пакета, байт
+const SEEN := 110.0 ## Дальше от края поле не рисуется: в котловане 213 тыс. треугольников, а вдали под ним видно такое же глиняное дно
 
 var nx := 0
 var nz := 0
@@ -39,7 +43,7 @@ var data := PackedFloat32Array() ## Пары: высота, размешанно
 var floor_y := PackedFloat32Array()
 var rest_y := PackedFloat32Array()
 
-var _ground: ProvingGround
+var _ground: StaticBody3D ## С методом height(x, z)
 var _image: Image
 var _texture: ImageTexture
 var _dirty := false
@@ -53,12 +57,11 @@ var _sent_at := PackedFloat32Array()
 var _touched := PackedByteArray() ## Плитка отличается от нетронутой грязи
 var _packet := PackedByteArray()
 var _packet_age := 0.0
-var bytes_sent := 0 ## Для замеров
 
 
 func _ready() -> void:
 	add_to_group(&"mud")
-	_ground = get_parent().get_node("ProvingGround")
+	_ground = get_parent().get_node("Ground")
 	nx = int(size.x / cell) + 1
 	nz = int(size.y / cell) + 1
 	origin = Vector2(global_position.x, global_position.z) - size * 0.5
@@ -80,6 +83,29 @@ func _ready() -> void:
 	_tiles_z = ceili(float(nz) / TILE)
 	reset()
 	_build_view()
+
+
+## Все поля карты. Порядок — по пути узла, поэтому номер поля в пакетах одинаков у всех игроков.
+static func all(tree: SceneTree) -> Array[MudField]:
+	var out: Array[MudField] = []
+	out.assign(tree.get_nodes_in_group(&"mud"))
+	out.sort_custom(func(a: MudField, b: MudField) -> bool: return str(a.get_path()) < str(b.get_path()))
+	return out
+
+
+## Поле, в грязи которого лежит точка, или null.
+static func under(tree: SceneTree, p: Vector3) -> MudField:
+	for field: MudField in tree.get_nodes_in_group(&"mud"):
+		if field.contains(p):
+			return field
+	return null
+
+
+## Квадрат расстояния по горизонтали до края участка, м². Внутри — ноль.
+func distance_squared(p: Vector3) -> float:
+	var x := maxf(absf(p.x - origin.x - size.x * 0.5) - size.x * 0.5, 0.0)
+	var z := maxf(absf(p.z - origin.y - size.y * 0.5) - size.y * 0.5, 0.0)
+	return x * x + z * z
 
 
 func reset() -> void:
@@ -246,7 +272,7 @@ func relax_around(p: Vector3, rows := 3) -> void:
 			moved = _flow(k, k + nx, wet) or moved
 		if moved:
 			_mark(i0, i1 + 1, _relax_row, _relax_row + 1)
-	_dirty = true
+			_dirty = true
 
 
 func _flow(a: int, b: int, wet: float) -> bool:
@@ -299,7 +325,6 @@ func collect(dt: float) -> PackedByteArray:
 
 func _flush() -> PackedByteArray:
 	var out := _packet
-	bytes_sent += out.size()
 	_packet = PackedByteArray()
 	_packet_age = 0.0
 	return out
@@ -427,6 +452,7 @@ func _build_view() -> void:
 	view.top_level = true
 	view.custom_aabb = AABB(Vector3(-size.x * 0.5, -2, -size.y * 0.5), Vector3(size.x, 4, size.y))
 	view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	view.visibility_range_end = SEEN + size.length() * 0.5
 	add_child(view)
 	view.global_position = Vector3(origin.x + (nx - 1) * cell * 0.5, 0, origin.y + (nz - 1) * cell * 0.5)
 
@@ -440,5 +466,6 @@ func _build_view() -> void:
 	water.mesh = plane
 	water.top_level = true
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	water.visibility_range_end = view.visibility_range_end
 	add_child(water)
 	water.global_position = Vector3(global_position.x, water_level, global_position.z)

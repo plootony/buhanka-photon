@@ -1,9 +1,14 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://vehicle/lamp.gdshader" id="s"]
 
 [resource]
 resource_name = "LensRed"
 render_priority = -1
-transparency = 1
-cull_mode = 2
-albedo_color = Color(0.33183005, 0.016796, 0.03876, 0.5)
-roughness = 0.06
+shader = ExtResource("s")
+shader_parameter/glow = Color(1, 0.012, 0.012, 1)
+shader_parameter/tint = Color(0.332, 0.017, 0.039, 0.5)
+shader_parameter/center = Vector3(0, 1.807, 0)
+shader_parameter/radius = 0.09
+shader_parameter/split = 1.7
+shader_parameter/dead = 0.06

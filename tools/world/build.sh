@@ -9,4 +9,5 @@ raw=$(mktemp -d)
 trap 'rm -rf "$raw"' EXIT
 ls "$here"/recipes/*.json | tr '\n' '\0' | xargs -0 -P 6 -I{} "$tools/node/bin/node" "$here/build_plants.mjs" "$tools/lib/node_modules" "$raw" 1024 {}
 godot --headless --path "$game" -s res://world/nature/tools/pack_plants.gd -- "$raw"
-godot --path "$game" --resolution 320x240 res://world/nature/tools/bake_far.tscn
+# Всегда potato, какая бы графика ни была выбрана: в ultra цвета на снимке светлее
+godot --path "$game" --rendering-method gl_compatibility --resolution 320x240 res://world/nature/tools/bake_far.tscn

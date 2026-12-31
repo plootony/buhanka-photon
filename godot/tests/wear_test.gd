@@ -17,13 +17,7 @@ func _run() -> void:
 	_worn_engine()
 	await _start_game()
 	if bus and me:
-		var strip := Strip.new()
-		var col := CollisionShape3D.new()
-		col.shape = BoxShape3D.new()
-		(col.shape as BoxShape3D).size = Vector3(400, 1, 6000)
-		strip.add_child(col)
-		strip.position = FAR + Vector3.DOWN * 0.5
-		add_child(strip)
+		_strip(Vector2(400, 6000))
 		me.request_seat(bus, 0)
 		await _ticks(5)
 		await _calm_ride()
@@ -36,9 +30,8 @@ func _run() -> void:
 		await _scald()
 		await _mend()
 		await _parts()
+		await _wet_wheels()
 		_net()
-	print("ИТОГ: ", "все проверки пройдены" if failed == 0 else "не пройдено: %d" % failed)
-	get_tree().quit(failed)
 
 
 # ---------------------------------------------------------------- Расчёт
@@ -475,6 +468,44 @@ func _parts() -> void:
 		check("Поставил: такой же", bus.has_part(part) and me.net_held == null and _near(bus.motor.get(field), it[1], 0.005), "%.3f" % bus.motor.get(field))
 		check("Холодный — только двигатель", (bus.motor.temp < 21.0 and not bus.motor.overheated) == (part == P.ENGINE), "%.0f °C" % bus.motor.temp)
 	bus.net_parts = Bukhanka.ALL_PARTS
+
+
+## Вид мокрых колёс. Сколько на них воды, считает узел Water: здесь он стоит, числа задаём сами.
+func _wet_wheels() -> void:
+	var water := bus.get_node(^"Water")
+	water.process_mode = Node.PROCESS_MODE_DISABLED
+	water.wet.fill(0.0)
+	var tire := func(i: int) -> ShaderMaterial:
+		return bus.wheels[i].get_surface_override_material(TireLook._tire_surface(bus.wheels[i].mesh)) as ShaderMaterial
+	var shown := func() -> Array:
+		return range(4).map(func(i: int) -> float: return snappedf(tire.call(i).get_shader_parameter(&"wet"), 0.01) if tire.call(i) else -1.0)
+	await _ticks(2)
+	check("Сухие колёса рисует обычный материал модели", shown.call() == [-1.0, -1.0, -1.0, -1.0], str(shown.call()))
+	water.wet[1] = 0.8
+	await _ticks(2)
+	check("Мокнет только то колесо, что было в луже", shown.call() == [-1.0, 0.8, -1.0, -1.0], str(shown.call()))
+	water.wet[3] = 0.3
+	await _ticks(2)
+	check("У каждого колеса свой материал", shown.call() == [-1.0, 0.8, -1.0, 0.3] and tire.call(1) != tire.call(3), str(shown.call()))
+	var layer: ShaderMaterial = bus.mud_effects.wheel_layer(1)
+	check("Грязь на мокром колесе сырая", is_equal_approx(layer.get_shader_parameter(&"wet"), 0.8))
+	bus.net_tires = Bukhanka.Tire.FLAT << 8
+	await _ticks(2)
+	check("Спущенная шина мокрая", shown.call()[1] == 0.8, str(shown.call()))
+	water.wet.fill(0.0)
+	await _ticks(2)
+	check("Высохли: спущенная сухая, на целых ничего", shown.call() == [-1.0, 0.0, -1.0, -1.0], str(shown.call()))
+	bus.net_tires = 0
+	water.wet[1] = 0.8
+	await _ticks(2)
+	check("Новая шина на том же колесе мокрая", shown.call()[1] == 0.8, str(shown.call()))
+	bus.net_parts = Bukhanka.ALL_PARTS & ~(1 << P.WHEEL_FR)
+	water.process_mode = Node.PROCESS_MODE_INHERIT  # снятое сушит сам узел
+	await _ticks(2)
+	check("Снятое колесо воды не держит", shown.call()[1] == -1.0 and layer.get_shader_parameter(&"wet") == 0.0, str(shown.call()))
+	bus.net_parts = Bukhanka.ALL_PARTS
+	await _ticks(2)
+	check("Поставили другое: сухое", shown.call() == [-1.0, -1.0, -1.0, -1.0], str(shown.call()))
 
 
 func _net() -> void:

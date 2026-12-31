@@ -2,22 +2,9 @@ extends "res://tests/drive_test.gd"
 ## Механическая коробка без робота, как у живого водителя: порядок передач, отказы, нейтраль, торможение двигателем.
 ##   godot --headless --fixed-fps 120 --path godot tests/gear_test.tscn
 
-const DT := 1.0 / 120.0
-
-
-class Strip extends StaticBody3D:
-	func get_surface(_p: Vector3) -> Vector2:
-		return ProvingGround.ROAD
-
 
 func _run() -> void:
-	var strip := Strip.new()
-	var shape := CollisionShape3D.new()
-	shape.shape = BoxShape3D.new()
-	(shape.shape as BoxShape3D).size = Vector3(100, 1, 4000)
-	strip.add_child(shape)
-	strip.position = Vector3(2000, -0.5, 0)
-	add_child(strip)
+	_strip(Vector2(100, 4000))
 	robot.on = false
 	check("Новая машина на нейтрали", car.gear == 0)
 	await _ticks(2)
@@ -31,8 +18,6 @@ func _run() -> void:
 	await _launch()
 	await _by_hand()
 	await _engine_brake()
-	print("ИТОГ: ", "все проверки пройдены" if failed == 0 else "не пройдено: %d" % failed)
-	get_tree().quit(failed)
 
 
 ## Стоим на ровной дороге с отпущенным ручником, передача gear уже включена.

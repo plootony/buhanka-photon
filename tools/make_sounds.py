@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Звуки машины: godot/audio/*.wav, моно, 16 бит. Всё считается, ничего не записано и не скачано.
+Кроме tires_wet, wind и relay_*: их делает godot/vehicle/build/make_assets.py sounds.
 
     python3 tools/make_sounds.py
 
@@ -172,6 +173,43 @@ def boil(rng):
     return level(x + 0.13 * band(rng, n, 1800, 7000) * (1 + 0.25 * np.clip(slow, -2, 2)))
 
 
+def drips(rng, n, count, low, high, when):
+    """Капли и пузырьки: короткий писк, у пузырька тон ползёт вверх. when — место каждого, с; ложатся по кругу."""
+    x = np.zeros(n)
+    for _ in range(count):
+        length = rng.uniform(0.006, 0.03)
+        t = np.arange(seconds(length)) / RATE
+        f = low * (high / low) ** rng.random()
+        k = np.sin(2 * np.pi * (f * t + f * rng.uniform(0, 0.5) * t * t / length)) * np.exp(-4 * t / length) * np.sin(np.pi * t / length)
+        np.add.at(x, (seconds(when()) + np.arange(len(k))) % n, k * rng.uniform(0.15, 1) ** 2)
+    return x / np.max(np.abs(x))
+
+
+def splash(rng, length):
+    """Колесо вошло в воду: глухой удар, плотный шум вытесненной воды, шипящий веер и падающие капли."""
+    n = seconds(length)
+    t = np.arange(n) / RATE
+    hit = np.sin(2 * np.pi * (62 * t + 1.7 * (1 - np.exp(-t / 0.03)))) * np.exp(-t / 0.055)
+    hit += 0.5 * band(rng, n, 70, 380) * np.exp(-t / 0.07)
+    torn = 1 + 0.45 * np.clip(band(rng, n, 12, 60), -2, 2)  # вода рвётся клочьями
+    body = band(rng, n, 220, 1500) * (1 - np.exp(-t / 0.012)) * np.exp(-t / rng.uniform(0.11, 0.15))
+    fan = band(rng, n, 1100, 5200) * (1 - np.exp(-t / 0.045)) ** 2 * np.exp(-t / rng.uniform(0.15, 0.2))
+    rain = band(rng, n, 1800, 6500) * torn * np.clip((t - 0.1) / 0.15, 0, 1) * np.exp(-t / 0.22)
+    x = 2.6 * hit + (0.75 * body + 0.27 * fan) * torn + 0.1 * rain
+    x += 0.35 * drips(rng, n, 45, 500, 2600, lambda: min(0.12 + rng.exponential(0.16), length - 0.1))
+    return fade(level(x, drive=1.4), 0.002, 0.2)
+
+
+def water_roll(rng):
+    """Колесо катится по воде: ровное шипение, плеск клочьями и бульканье под протектором."""
+    n = seconds(3.0)
+    slow = np.clip(band(rng, n, 3, 14), -2, 2)
+    torn = np.clip(band(rng, n, 25, 90), -2, 2)
+    x = 0.55 * band(rng, n, 180, 1100) * (1 + 0.3 * slow) + 0.42 * band(rng, n, 900, 5200) * (1 + 0.22 * slow + 0.25 * torn)
+    x += 1.1 * drips(rng, n, 260, 260, 1500, lambda: rng.uniform(0, 3.0))
+    return level(x, drive=1.3)
+
+
 def save(name, x, loop):
     data = np.round(x * 32767).astype("<i2").tobytes()
     chunks = b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, RATE, RATE * 2, 2, 16) + b"data" + struct.pack("<I", len(data)) + data
@@ -210,6 +248,10 @@ def main():
         ("belt", belt, True, 0),
         ("knock", knock, True, KNOCK_RPM / 60),
         ("boil", boil, True, 0),
+        ("splash_1", lambda r: splash(r, 0.75), False, 0),
+        ("splash_2", lambda r: splash(r, 0.65), False, 0),
+        ("splash_3", lambda r: splash(r, 0.85), False, 0),
+        ("water_roll", water_roll, True, 0),
     )
     for i, (name, make, loop, fire) in enumerate(sounds):
         x = make(np.random.default_rng(452 + i))

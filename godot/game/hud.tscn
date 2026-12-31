@@ -1,0 +1,153 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://game/hud.gd" id="2_hud"]
+
+[sub_resource type="StyleBoxFlat" id="Actions_back"]
+bg_color = Color(0.05, 0.05, 0.05, 0.45)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+content_margin_left = 10.0
+content_margin_top = 5.0
+content_margin_right = 10.0
+content_margin_bottom = 5.0
+
+[node name="HUD" type="CanvasLayer" ]
+script = ExtResource("2_hud")
+
+[node name="Menu" type="VBoxContainer" parent="."]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -160.0
+offset_top = -90.0
+offset_right = 160.0
+offset_bottom = 90.0
+modulate = Color(0.93, 0.9, 0.84, 1)
+
+[node name="Title" type="Label" parent="Menu"]
+text = "DRIVE2LIVE — сетевой прототип"
+horizontal_alignment = 1
+
+[node name="Room" type="LineEdit" parent="Menu"]
+text = "drive2live-test"
+placeholder_text = "Комната"
+
+[node name="Nick" type="LineEdit" parent="Menu"]
+placeholder_text = "Ник"
+
+[node name="Bot" type="CheckBox" parent="Menu"]
+text = "Автотест езды (бот)"
+
+[node name="Map" type="HBoxContainer" parent="Menu"]
+
+[node name="Label" type="Label" parent="Menu/Map"]
+text = "Карта:"
+
+[node name="Pick" type="OptionButton" parent="Menu/Map"]
+size_flags_horizontal = 3
+
+[node name="Look" type="HBoxContainer" parent="Menu"]
+
+[node name="Label" type="Label" parent="Menu/Look"]
+text = "Состояние машины:"
+
+[node name="Pick" type="OptionButton" parent="Menu/Look"]
+size_flags_horizontal = 3
+
+[node name="Graphics" type="Button" parent="Menu"]
+text = "Графика"
+
+[node name="Start" type="Button" parent="Menu"]
+text = "Подключиться"
+
+[node name="Local" type="Button" parent="Menu"]
+text = "Локальный тест (без сети)"
+
+[node name="Status" type="Label" parent="Menu"]
+horizontal_alignment = 1
+
+[node name="Prompt" type="Label" parent="."]
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -300.0
+offset_top = -80.0
+offset_right = 300.0
+offset_bottom = -30.0
+grow_horizontal = 2
+grow_vertical = 0
+horizontal_alignment = 1
+vertical_alignment = 2
+theme_override_constants/outline_size = 7
+theme_override_colors/font_color = Color(0.93, 0.9, 0.84, 0.85)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
+theme_override_font_sizes/font_size = 16
+
+[node name="Keys" type="Label" parent="."]
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 14.0
+offset_top = -32.0
+offset_right = 14.0
+offset_bottom = -10.0
+grow_vertical = 0
+vertical_alignment = 2
+theme_override_constants/outline_size = 7
+theme_override_colors/font_color = Color(0.93, 0.9, 0.84, 0.6)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
+theme_override_font_sizes/font_size = 13
+
+[node name="Help" type="Label" parent="."]
+offset_left = 24.0
+offset_top = 20.0
+offset_right = 1200.0
+offset_bottom = 80.0
+theme_override_constants/outline_size = 7
+theme_override_colors/font_color = Color(0.93, 0.9, 0.84, 0.85)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
+theme_override_font_sizes/font_size = 15
+
+[node name="Actions" type="PanelContainer" parent="."]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = 30.0
+offset_right = 30.0
+grow_vertical = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("Actions_back")
+
+[node name="List" type="VBoxContainer" parent="Actions"]
+mouse_filter = 2
+theme_override_constants/separation = 2
+
+[node name="Toast" type="Label" parent="."]
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -300.0
+offset_top = 40.0
+offset_right = 300.0
+offset_bottom = 70.0
+horizontal_alignment = 1
+theme_override_constants/outline_size = 7
+theme_override_colors/font_color = Color(0.93, 0.9, 0.84, 0.9)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
+theme_override_font_sizes/font_size = 18
+
+[node name="Ring" type="Control" parent="."]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+mouse_filter = 2

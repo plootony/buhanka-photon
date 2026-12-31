@@ -1,0 +1,26 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://vehicle/wear_maps.gdshader" id="1_nx8tv"]
+[ext_resource type="Texture2D" path="res://vehicle/model/bukhanka_body_color.png" id="2_r08sm"]
+[ext_resource type="Texture2D" path="res://vehicle/wear_rust.png" id="3_axgk2"]
+[ext_resource type="Texture2D" path="res://vehicle/wear_tile.png" id="4_uf65u"]
+[ext_resource type="Texture2D" path="res://vehicle/model/wear_body.png" id="5_u6535"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_nx8tv")
+shader_parameter/wear_map = ExtResource("5_u6535")
+shader_parameter/rust_map = ExtResource("3_axgk2")
+shader_parameter/tile_map = ExtResource("4_uf65u")
+shader_parameter/tile = 14.0
+shader_parameter/own_uv = true
+shader_parameter/base = Color(1, 1, 1, 1)
+shader_parameter/primer = Color(0.3, 0.29, 0.275, 1)
+shader_parameter/rough = 0.8
+shader_parameter/shine = 0.5
+shader_parameter/metal = 0.0
+shader_parameter/glow = null
+shader_parameter/paintable = false
+shader_parameter/moss = 0.0
+shader_parameter/shade = 0.0
+shader_parameter/albedo_map = ExtResource("2_r08sm")

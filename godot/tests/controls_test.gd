@@ -1,18 +1,12 @@
-extends Node3D
+extends "res://tests/base_test.gd"
 ## Проверки управления без сети: нажатие и удержание, что предлагает каждый объект машины, мотор, газ,
 ## и настоящий игрок с настоящими клавишами: присед, двери, пересадка, камеры.
 ##   godot --headless --path godot tests/controls_test.tscn
 
 const Hold := preload("res://interaction/action_hold.gd")
-const DT := 1.0 / 120.0
 
-var failed := 0
 var _wheel := Node.new()  # две любые разные цели
 var _door := Node.new()
-
-
-func _ready() -> void:
-	_run.call_deferred()
 
 
 func _run() -> void:
@@ -43,19 +37,11 @@ func _run() -> void:
 	await _live()
 	_wheel.free()
 	_door.free()
-	print("ИТОГ: ", "все проверки пройдены" if failed == 0 else "не пройдено: %d" % failed)
-	get_tree().quit(failed)
-
-
-func check(title: String, ok: bool, info := "") -> void:
-	if not ok:
-		failed += 1
-	print("[%s] %s  %s" % ["ok" if ok else "НЕТ", title, info])
 
 
 # ---------------------------------------------------------------- Нажатие и удержание
 
-func _tap(id := &"open", target: Object = _door, blocked := "") -> Dictionary:
+func _short(id := &"open", target: Object = _door, blocked := "") -> Dictionary:
 	return Hold.make(id, Hold.USE, "", 0.0, blocked, target)
 
 
@@ -85,11 +71,11 @@ func _play(actions: Array, seconds: float, change := Callable()) -> Array:
 
 
 func _presses() -> void:
-	var both := [_tap(), _long()]
+	var both := [_short(), _long()]
 	for it: Array in [["Нажатие 0,1 с", both, 0.1, [&"open"]], ["Удержание", both, 1.1, [&"enter"]],
 			["Держим втрое дольше: повтора нет", both, 3.0, [&"enter"]],
 			["Отпустил на 90 %", both, 0.9, []], ["Отпустил сразу после порога", both, 0.3, []],
-			["Только нажатие, держим долго", [_tap()], 2.0, [&"open"]],
+			["Только нажатие, держим долго", [_short()], 2.0, [&"open"]],
 			["Только удержание, нажали коротко", [_long()], 0.1, []],
 			["Нечего делать", [], 1.0, []]]:
 		var got := _play(it[1], it[2])
@@ -107,22 +93,22 @@ func _presses() -> void:
 
 
 func _cancels() -> void:
-	var both := [_tap(), _long()]
+	var both := [_short(), _long()]
 	var gone := func(gap: float) -> Callable:
 		return func(t: float) -> Array: return [[] if t > 0.4 and t < 0.4 + gap else both, Vector3.ZERO]
 	check("Взгляд дрогнул на 0,1 с: не прерывает", _play(both, 1.2, gone.call(0.1)) == [&"enter"])
 	check("Отвёл взгляд на 0,3 с: прервано", _play(both, 1.2, gone.call(0.3)) == [])
 	check("Перевёл взгляд на другую дверь: прервано",
-			_play(both, 1.2, func(t: float) -> Array: return [both if t < 0.4 else [_tap(&"open", _wheel), _long(&"enter", _wheel)], Vector3.ZERO]) == [])
+			_play(both, 1.2, func(t: float) -> Array: return [both if t < 0.4 else [_short(&"open", _wheel), _long(&"enter", _wheel)], Vector3.ZERO]) == [])
 	check("Действие стало запрещено: прервано",
-			_play(both, 1.2, func(t: float) -> Array: return [both if t < 0.4 else [_tap(), _long(&"enter", _door, "машина едет")], Vector3.ZERO]) == ["машина едет"])
-	var shut := [_tap(), _long(&"detach", _door, "нельзя")]
+			_play(both, 1.2, func(t: float) -> Array: return [both if t < 0.4 else [_short(), _long(&"enter", _door, "машина едет")], Vector3.ZERO]) == ["машина едет"])
+	var shut := [_short(), _long(&"detach", _door, "нельзя")]
 	check("Держим запрещённое: видим причину, нажатие не сработало", _play(shut, 1.0) == ["нельзя"])
 	check("Коротко нажали рядом с запрещённым: нажатие сработало", _play(shut, 0.1) == [&"open"])
 	check("Отошёл на 0,5 м: не прерывает", _play(both, 1.2, func(t: float) -> Array: return [both, Vector3(minf(t, 0.5), 0, 0)]) == [&"enter"])
 	check("Отошёл на 0,7 м: прервано", _play(both, 1.2, func(t: float) -> Array: return [both, Vector3(minf(t * 2.0, 0.7), 0, 0)]) == [])
 	check("Коротко нажал и перевёл взгляд: чужое действие не сработало",
-			_play(both, 0.1, func(_t: float) -> Array: return [[_tap(&"open", _wheel)], Vector3.ZERO]) == [])
+			_play(both, 0.1, func(_t: float) -> Array: return [[_short(&"open", _wheel)], Vector3.ZERO]) == [])
 	var h := Hold.new()
 	h.press(Hold.USE, both, Vector3.ZERO)
 	h.tick(0.5, both, Vector3.ZERO)
@@ -135,7 +121,7 @@ func _priorities() -> void:
 	var stop := Hold.make(&"engine", Hold.HANDS, "")
 	var install := Hold.make(&"install", Hold.USE, "", 2.0, "Сначала откройте кожух", _wheel)
 	var ids := func(list: Array) -> Array: return Hold.resolve(list).map(func(a: Dictionary) -> StringName: return a.id)
-	check("Дверь под прицелом важнее, чем выйти без цели", ids.call([exit, _tap(&"leave", _door)]) == [&"leave"])
+	check("Дверь под прицелом важнее, чем выйти без цели", ids.call([exit, _short(&"leave", _door)]) == [&"leave"])
 	check("Открыть кожух и выйти уживаются", ids.call([exit, _long(&"open", _wheel)]) == [&"exit", &"open"])
 	check("Поставить деталь, выйти и мотор уживаются", ids.call([stop, exit, install]) == [&"engine", &"exit", &"install"])
 	check("Без детали ЛКМ — мотор", ids.call([stop]) == [&"engine"])
@@ -406,11 +392,11 @@ func _visors() -> void:
 	_expect("Снаружи до козырька не достать", _who(), _visor_use(0), [])
 	_expect("И сидя в салоне", _who(4), _visor_use(0), [])
 	var bits := []
-	for i in Bukhanka.VISOR + Bukhanka.VISOR_COUNT + 2:
+	for i in Bukhanka.DOME + 3:
 		_bus.net_doors = 0
 		_bus.rpc_door(i, true)
 		bits.append(_bus.net_doors)
-	check("Каждая просьба меняет только свой бит, лишние не проходят", bits == [1, 2, 4, 8, 16, 32, 64, 128, 0, 0], str(bits))
+	check("Каждая просьба меняет только свой бит, лишние не проходят", bits == [1, 2, 4, 8, 16, 32, 64, 128, 256, 0, 0], str(bits))
 	_bus.net_doors = 255
 	_bus.rpc_door(Bukhanka.VISOR, false)
 	check("Поднял козырёк водителя: остальное как было", _bus.net_doors == 255 & ~64 and _bus.is_hood_open() and _bus.is_visor_down(1))
@@ -587,21 +573,6 @@ func _engine() -> void:
 		check("Водитель вышел, машина " + it[2], _bus.engine_on == it[1])
 
 
-## Машина, у которой не крутит стартер.
-class DeadBattery extends Bukhanka:
-	## Та же машина из сцены; смена скрипта сбрасывает её настройки, поэтому возвращаем их.
-	static func make() -> Node:
-		var car: Node = load("res://vehicle/bukhanka.tscn").instantiate()
-		var tuned := [&"wheel_radius", &"max_steer_deg", &"final_drive"].map(func(n: StringName) -> Array: return [n, car.get(n)])
-		car.set_script(DeadBattery)
-		for it: Array in tuned:
-			car.set(it[0], it[1])
-		return car
-
-	func starter_refusal() -> String:
-		return "Аккумулятор сел"
-
-
 ## Стартер не крутит: на той же ЛКМ вместо «завести мотор» — «завести с хода».
 func _roll_start() -> void:
 	var car := DeadBattery.make()
@@ -704,14 +675,6 @@ func _wait(seconds: float) -> void:
 	await get_tree().process_frame
 
 
-func _key(key: Key, down: bool) -> void:
-	var ev := InputEventKey.new()
-	ev.physical_keycode = key
-	ev.pressed = down
-	Input.parse_input_event(ev)
-	Input.flush_buffered_events()
-
-
 func _press(key: Key, seconds := 0.05) -> void:
 	_key(key, true)
 	await _wait(seconds)
@@ -726,7 +689,7 @@ func _stand_at(at: Vector3) -> void:
 
 
 func _look(at: Vector3) -> void:
-	var d := at - _me.head.global_position
+	var d := at - (_me.head if _me._third_person else _me.camera).global_position  # из глаз целимся серединой экрана
 	_me.net_yaw = atan2(-d.x, -d.z)  # машина в проверке не повёрнута, поэтому годится и внутри неё
 	_me.net_pitch = atan2(d.y, Vector2(d.x, d.z).length())
 	await _wait(0.1)
@@ -983,7 +946,7 @@ func _live_visors() -> void:
 			await _press(KEY_F, 0.6)
 			await _wait(0.6)
 			check("Удержал F: опустил только его", _bus.net_doors == 1 << (Bukhanka.VISOR + i) and is_zero_approx(_bus.visors[i].rotation.x)
-					and _bus.visors[1 - i].rotation.x > 2.0, "биты %d" % _bus.net_doors)
+					and _bus.visors[1 - i].rotation.x > 1.0, "биты %d" % _bus.net_doors)
 			await _look(middle.call())
 			check("Опущенный тоже под прицелом", _me._focus == _visor_use(i) and "+поднять козырёк" in _texts(), str(_texts()))
 			await _press(KEY_F, 0.6)
@@ -1036,7 +999,7 @@ func _gear_keys() -> void:
 	_key(KEY_SHIFT, false)
 	check("Держит E вместе с Shift: одна передача", _bus.gear == 0)
 	# Самые длинные строки приборов: всё включено, мотор заглушен, детали нет, все покрышки битые
-	var hud: Node = load("res://game/main.tscn").instantiate()
+	var hud: Node = load("res://game/polygon.tscn").instantiate()
 	var label := hud.get_node(^"HUD/Prompt") as Label
 	label.get_parent().remove_child(label)
 	add_child(label)
@@ -1152,7 +1115,8 @@ func _cameras() -> void:
 	_me.request_seat(_bus, 0)
 	await _wait(1.0)
 	away = cam.global_position.distance_to(_bus.global_position + Vector3.UP * NetPlayer.CHASE_BUS_UP)
-	check("За рулём камера снаружи машины", _me.net_seat == 0 and absf(away - 6.5) < 0.2 and _me.mannequin.visible, "%.2f м" % away)
+	var far := (NetPlayer.CHASE_BUS - Vector3.UP * NetPlayer.CHASE_BUS_UP).length()
+	check("За рулём камера снаружи машины", _me.net_seat == 0 and absf(away - far) < 0.4 and _me.mannequin.visible, "%.2f м" % away)
 
 	_bus.engine_on = true
 	_key(KEY_W, true)

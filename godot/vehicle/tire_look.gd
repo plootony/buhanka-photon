@@ -1,8 +1,9 @@
 class_name TireLook
 extends RefCounted
-## Вид колеса по состоянию покрышки: целое, спущенное (сплющено у земли) или голый диск.
+## Вид колеса по состоянию покрышки: целое, спущенное (сплющено у земли) или голый диск; и мокрая резина.
 ## Шейдер ставится только на поверхность покрышки (материал Tire): диск и гайки не гнутся и ближе RIM_CUT.
 
+const DRY := 0.004 ## Суше этого колесо рисуется обычным материалом модели
 const RIM_CUT := 0.217 ## Радиус, по которому покрышка отделяется от диска, м
 
 
@@ -31,11 +32,35 @@ static func flatten(wheel: MeshInstance3D, ground: float, overlay: ShaderMateria
 			m.set_shader_parameter(&"ground", ground)
 
 
+## Намочить покрышку: 0 сухая, 1 только из лужи. Материал у каждого колеса свой; у сухого целого его нет.
+## Вызывать можно каждый кадр. keep — оставить шейдер и на сухом.
+static func soak(wheel: MeshInstance3D, state: int, wet: float, keep := false) -> void:
+	var s := _tire_surface(wheel.mesh)
+	var m := wheel.get_surface_override_material(s) as ShaderMaterial
+	if wet < DRY:
+		wet = 0.0
+		if not keep and m and (state == UazBody.Tire.OK or state == UazBody.Tire.NONE):
+			wheel.set_surface_override_material(s, null)
+			return
+	if m == null:
+		if wet == 0.0 and not keep:
+			return
+		m = _material(wheel.mesh.surface_get_material(s) as BaseMaterial3D)
+		wheel.set_surface_override_material(s, m)
+	set_param(m, &"wet", wet)
+
+
+## Параметр шейдера, только если изменился: ShaderMaterial сам не сравнивает и каждый раз обновляет материал на видеокарте.
+static func set_param(m: ShaderMaterial, param: StringName, value: Variant) -> void:
+	if m.get_shader_parameter(param) != value:
+		m.set_shader_parameter(param, value)
+
+
 static func _tire_surface(mesh: Mesh) -> int:
-	for s in mesh.get_surface_count():
-		if mesh.surface_get_material(s).resource_name == "Tire":
-			return s
-	return 0
+	if not mesh.has_meta(&"tire"):
+		mesh.set_meta(&"tire", maxi(range(mesh.get_surface_count()).find_custom(
+				func(s: int) -> bool: return mesh.surface_get_material(s).resource_name == "Tire"), 0))
+	return mesh.get_meta(&"tire")
 
 
 static func _material(base: BaseMaterial3D) -> ShaderMaterial:

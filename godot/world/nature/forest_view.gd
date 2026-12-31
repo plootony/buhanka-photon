@@ -7,14 +7,16 @@ extends Node3D
 ## до tree картинка. Кусты, пни, камни: до low подробная модель, до small простая. grass — трава, tuft — шаг пучков.
 ## shadow — докуда видны тени деревьев, shadow_low — докуда бросает тень мелочь. Смена идёт на полосе от x до y: сначала проявляется новое, потом тает старое.
 const SEE := {
-	false: {ground = 55.0, near = Vector2(10, 12), thin = Vector2(21, 24), model = Vector2(31, 34), tree = Vector2(140, 160),
+	false: {ground = 55.0, near = Vector2(10, 12), thin = Vector2(21, 24), model = Vector2(31, 34), tree = Vector2(230, 260),
 		low = Vector2(-2, -1), small = Vector2(42, 45), grass = 24.0, tuft = 0.68, shadow = 0.0, shadow_low = 0.0},
 	true: {ground = 80.0, near = Vector2(20, 22), thin = Vector2(35, 38), model = Vector2(56, 59), tree = Vector2(230, 260),
 		low = Vector2(12, 15), small = Vector2(66, 70), grass = 43.0, tuft = 0.64, shadow = 180.0, shadow_low = 55.0},
 }
+const CROWN := 2.5 ## Радиус кроны с запасом: дерево за краем кадра, а ветка ещё в кадре
+const TURN := 0.25 ## Запас на поворот, радиан: повернулись дальше — перебираем заново
 const STEP := 1.5 ## Через столько метров пути камеры перебираем растения вокруг неё
 const FAR_TILE := 50.0 ## Участок дальних картинок: в нём четыре участка расстановки
-const MAP := 320 ## Карта подстилки: точек на сторону, 1 м на точку
+const MAP := Rect2i(-160, -160, 480, 320) ## Карта подстилки: что накрывает, м. 1 м на точку
 const SHADOW_LENGTH := 50.0 ## Солнце низкое: тень самого высокого дерева тянется на столько метров
 const SKIRT := 0.6 ## Юбка по краю куска прячет щели между подробной и грубой землёй
 
@@ -23,12 +25,18 @@ var _see: Dictionary
 var _pools: Array[Dictionary] = []
 var _mats: Array[ShaderMaterial] = []
 var _grass_mat: ShaderMaterial
-var _land_mat: ShaderMaterial
+var _far_mat: ShaderMaterial
 var _shade_mat: ShaderMaterial ## Тени деревьев, только ultra
 var _maps := {} ## land_map и slope_map — высота с густотой травы и наклон земли
 var _rows := {} ## Участок -> [[x, z, вид-вариант, 20 чисел для пачки], ...]
 var _eye := Vector3.INF
 var _look := Vector2.ZERO
+var _wide := 0.0 ## Угол от взгляда, до которого растения набраны
+var _edge := -2.0 ## Его косинус: дальше лежит «за спиной»; −2 — такого места нет
+
+
+func _exit_tree() -> void:
+	ForestPlants.forget()
 
 
 func _ready() -> void:
@@ -36,15 +44,17 @@ func _ready() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://world/nature/forest_ground.gdshader")
 	mat.set_shader_parameter("floor_map", _floor_map())
-	mat.set_shader_parameter("map_size", float(MAP))
+	mat.set_shader_parameter("map_from", Vector2(MAP.position))
+	mat.set_shader_parameter("map_size", Vector2(MAP.size))
+	mat.set_shader_parameter("yard_at", ProvingLanes.AT.x)
+	mat.set_shader_parameter("lanes", PackedFloat32Array(ProvingLanes.DIRT_LANES))
 	if Gfx.ultra:
 		mat.set_shader_parameter("gain", 0.95)
-	_land_mat = mat
 	_mats.append(mat)
 	_build_maps()
 	for map: StringName in _maps:
 		mat.set_shader_parameter(map, _maps[map])
-	mat.set_shader_parameter("land_size", ProvingGround.N * ProvingGround.CELL)
+	_set_land(mat)
 	mat.set_shader_parameter("reach", _see.grass)
 	mat.set_shader_parameter("mean", _grass_mean())
 	_build_land(mat)
@@ -57,20 +67,17 @@ func _ready() -> void:
 # --- земля ----------------------------------------------------------------
 
 func _build_land(mat: Material) -> void:
-	var size := ForestGround.CHUNK * ProvingGround.CELL
-	var n := roundi(ProvingGround.HALF * 2.0 / size)
+	var size := ForestGround.CHUNK * ForestGround.CELL
+	var n := Vector2i((ForestGround.LAND.size / size).round())
 	var jobs: Array[Array] = []
-	for j in n:
-		for i in n:
-			var from := Vector2(i, j) * size - Vector2.ONE * ProvingGround.HALF
-			jobs.append([from, size, ProvingGround.CELL, 0.0, _see.ground])
-			jobs.append([from, size, 2.0, _see.ground, 0.0])
-	# За стенами: кольцо из грубых кусков
-	for j in range(-1, n + 1):
-		for i in range(-1, n + 1):
-			if i < 0 or j < 0 or i == n or j == n:
-				var from := Vector2(i, j) * size - Vector2.ONE * ProvingGround.HALF
-				jobs.append([from, size, 2.5, 0.0, 0.0])
+	for j in range(-1, n.y + 1):
+		for i in range(-1, n.x + 1):
+			var from := ForestGround.LAND.position + Vector2(i, j) * size
+			if i < 0 or j < 0 or i == n.x or j == n.y:
+				jobs.append([from, size, 2.5, 0.0, 0.0])  # за стенами: кольцо из грубых кусков
+			else:
+				jobs.append([from, size, ForestGround.CELL, 0.0, _see.ground])
+				jobs.append([from, size, 2.0, _see.ground, 0.0])
 	var done: Array[Array] = []
 	done.resize(jobs.size())
 	var task := WorkerThreadPool.add_group_task(func(k: int) -> void:
@@ -84,7 +91,7 @@ func _build_land(mat: Material) -> void:
 		node.mesh = mesh
 		node.visibility_range_begin = jobs[k][3]
 		node.visibility_range_end = jobs[k][4]
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if jobs[k][2] == ProvingGround.CELL else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if jobs[k][2] == ForestGround.CELL else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(node)
 
 
@@ -93,6 +100,7 @@ func _land_arrays(from: Vector2, size: float, cell: float) -> Array:
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uv := PackedVector2Array()
+	var uv2 := PackedVector2Array()
 	var colors := PackedColorArray()
 	var index := PackedInt32Array()
 	# Крайний ряд сетки — юбка: те же точки, опущенные вниз
@@ -102,12 +110,14 @@ func _land_arrays(from: Vector2, size: float, cell: float) -> Array:
 			var x := from.x + clampi(i - 1, 0, n - 1) * cell
 			var z := from.y + clampi(j - 1, 0, n - 1) * cell
 			var down := SKIRT if i == 0 or j == 0 or i == m - 1 or j == m - 1 else 0.0
-			var e := ProvingGround.CELL
+			var e := ForestGround.CELL
 			verts.append(Vector3(x, ground.height(x, z) - down, z))
 			normals.append(Vector3(ground.height(x - e, z) - ground.height(x + e, z), 2.0 * e, ground.height(x, z - e) - ground.height(x, z + e)).normalized())
 			var at := ground.road.nearest(x, z)
 			uv.append(Vector2(at.x, ground.road.way_at(at.y)))
-			colors.append(Color(ground.clearing(x, z), clampf(ground.mud_depth(x, z) * 4.0, 0.0, 1.0), 0.0))
+			var side := ground.spur_at(x, z)
+			uv2.append(Vector2(side.x, x))
+			colors.append(Color(ground.clearing(x, z), clampf(ground.mud_depth(x, z) * 4.0, 0.0, 1.0), side.y, ground.lanes.bare(x - ProvingLanes.AT.x, z)))
 	for j in m - 1:
 		for i in m - 1:
 			var k := j * m + i
@@ -118,6 +128,7 @@ func _land_arrays(from: Vector2, size: float, cell: float) -> Array:
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2
 	arrays[Mesh.ARRAY_COLOR] = colors
 	arrays[Mesh.ARRAY_INDEX] = index
 	return arrays
@@ -125,17 +136,23 @@ func _land_arrays(from: Vector2, size: float, cell: float) -> Array:
 
 ## Что лежит под деревьями: R хвоя, G листва, B трава, A тень.
 func _floor_map() -> ImageTexture:
-	var data := PackedFloat32Array()
-	data.resize(MAP * MAP * 4)
-	for j in MAP:
-		for i in MAP:
-			var x := i + 0.5 - MAP * 0.5
-			var z := j + 0.5 - MAP * 0.5
+	var rows: Array[PackedFloat32Array] = []
+	rows.resize(MAP.size.y)
+	var task := WorkerThreadPool.add_group_task(func(j: int) -> void:
+		var row := PackedFloat32Array()
+		row.resize(MAP.size.x * 4)
+		var z := MAP.position.y + j + 0.5
+		for i in MAP.size.x:
+			var x := MAP.position.x + i + 0.5
 			var thick := ground.layout.density(x, z)
 			var d := absf(ground.road.nearest(x, z).x)
-			var k := (j * MAP + i) * 4
-			data[k + 1] = 0.25
-			data[k + 2] = clampf(0.85 - thick + 0.6 * smoothstep(1.6, 2.6, d) * (1.0 - smoothstep(4.0, 9.0, d)), 0.0, 1.0) * (1.0 - ground.clearing(x, z) * 0.6)
+			row[i * 4 + 1] = 0.25 - 0.17 * ForestLayout.glade(x, z)
+			row[i * 4 + 2] = clampf(0.85 - thick + 0.6 * smoothstep(1.6, 2.6, d) * (1.0 - smoothstep(4.0, 9.0, d)), 0.0, 1.0) * (1.0 - ground.clearing(x, z) * 0.6)
+		rows[j] = row, MAP.size.y)
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	var data := PackedFloat32Array()
+	for row in rows:
+		data.append_array(row)
 	for items: Array in ground.layout.tiles.values():
 		for item: ForestLayout.Item in items:
 			if not ForestPlants.is_tree(item.kind):
@@ -143,17 +160,17 @@ func _floor_map() -> ImageTexture:
 			var birch := item.kind == ForestPlants.Kind.BIRCH
 			var reach := 4 if birch else 3
 			var at := item.at.origin
-			var ci := floori(at.x + MAP * 0.5)
-			var cj := floori(at.z + MAP * 0.5)
-			for j in range(maxi(cj - reach, 0), mini(cj + reach + 1, MAP)):
-				for i in range(maxi(ci - reach, 0), mini(ci + reach + 1, MAP)):
-					var far := Vector2(i + 0.5 - MAP * 0.5 - at.x, j + 0.5 - MAP * 0.5 - at.z).length()
+			var ci := floori(at.x) - MAP.position.x
+			var cj := floori(at.z) - MAP.position.y
+			for j in range(maxi(cj - reach, 0), mini(cj + reach + 1, MAP.size.y)):
+				for i in range(maxi(ci - reach, 0), mini(ci + reach + 1, MAP.size.x)):
+					var far := Vector2(i + 0.5 + MAP.position.x - at.x, j + 0.5 + MAP.position.y - at.z).length()
 					var w := maxf(1.0 - far / (reach + 0.5), 0.0)
-					var k := (j * MAP + i) * 4
+					var k := (j * MAP.size.x + i) * 4
 					data[k + (1 if birch else 0)] = minf(data[k + (1 if birch else 0)] + w * 0.8, 1.0)
 					data[k + 2] *= 1.0 - w * (0.2 if birch else 0.7)
 					data[k + 3] = minf(data[k + 3] + w * w * (0.35 if birch else 0.7), 1.0)
-	var img := Image.create_from_data(MAP, MAP, false, Image.FORMAT_RGBAF, data.to_byte_array())
+	var img := Image.create_from_data(MAP.size.x, MAP.size.y, false, Image.FORMAT_RGBAF, data.to_byte_array())
 	img.convert(Image.FORMAT_RGBA8)
 	return ImageTexture.create_from_image(img)
 
@@ -163,9 +180,10 @@ func _floor_map() -> ImageTexture:
 # считались бы вершины и тех деревьев, что в этой подробности не видны. Вдали — картинки участками, там вершин почти нет.
 
 func _build_plants() -> void:
+	var logs := _lane_logs()
 	for tile: Vector2i in ground.layout.tiles:
 		var rows := []
-		for item: ForestLayout.Item in ground.layout.tiles[tile]:
+		for item: ForestLayout.Item in ground.layout.tiles[tile] + logs.get(tile, []):
 			var t := item.at
 			var b := t.basis
 			var o := t.origin
@@ -192,6 +210,22 @@ func _build_plants() -> void:
 	if _see.shadow > 0.0:
 		_add_pools(small, 1, none, Vector2(_see.shadow_low - 1.0, _see.shadow_low), true)
 		_mats.back().set_shader_parameter("spread", 25.0)
+
+
+## Брёвна полосы полигона: лесные модели, подогнанные под размер столкновения и повёрнутые мхом вниз. Участок -> [растение, ...]
+func _lane_logs() -> Dictionary:
+	var out := {}
+	for k in ProvingLanes.LOGS.size():
+		var item := ForestLayout.Item.new()
+		item.kind = ForestPlants.Kind.LOG
+		item.variant = k % 2
+		var size: Dictionary = ForestPlants.SIZES[item.kind][item.variant]
+		var thick: float = ProvingLanes.LOGS[k] / size.r
+		item.at = Transform3D(Basis(Vector3.RIGHT, 2.6) * Basis.from_scale(Vector3(ProvingLanes.LOG_LENGTH / size.h, thick, thick)), ProvingLanes.AT + ProvingLanes.log_at(k))
+		item.tint = 0.2 * k
+		var tile := Vector2i((Vector2(item.at.origin.x, item.at.origin.z) / ForestLayout.TILE).floor())
+		out.get_or_add(tile, []).append(item)
+	return out
 
 
 ## Пачки для списка моделей: появляются на полосе come, исчезают на полосе gone.
@@ -246,9 +280,17 @@ func _process(_dt: float) -> void:
 		if get_viewport().use_taa:
 			mat.set_shader_parameter("turn", float(Engine.get_process_frames() % 32))
 	_grass_mat.set_shader_parameter("ahead", Vector2(at.x, at.z) + look * float(_see.grass) * 0.55)
-	if Vector2(at.x - _eye.x, at.z - _eye.z).length() > STEP or look.dot(_look) < 0.97:
+	# На сколько вбок от взгляда достают углы кадра. Глядя круто вверх или вниз, видно и то, что сзади: тогда больше прямого угла
+	var size := get_viewport().get_visible_rect().size
+	var high := tan(deg_to_rad(cam.fov) * 0.5)
+	var wide := atan2(high * maxf(size.x / size.y, 1.0), sqrt(1.0 - minf(ahead.y * ahead.y, 1.0)) - high * absf(ahead.y))
+	if Vector2(at.x - _eye.x, at.z - _eye.z).length() > STEP or wide + absf(look.angle_to(_look)) > _wide or _wide > wide + TURN * 2.0:
 		_eye = at
 		_look = look
+		_wide = wide + TURN
+		_edge = cos(_wide) if _wide < PI else -2.0
+		_far_mat.set_shader_parameter("stand", Vector2(at.x, at.z))
+		_far_mat.set_shader_parameter("back", Vector3(look.x, look.y, _edge))
 		_gather()
 
 
@@ -271,11 +313,11 @@ func _gather() -> void:
 				var far := sqrt(dx * dx + dz * dz)
 				if far > widest:
 					continue
-				# За спиной не рисуем. В ultra оставляем: их видно в лаке кузова
-				var behind := not Gfx.ultra and far > 9.0 and dx * _look.x + dz * _look.y < far * 0.2
+				# За спиной вместо моделей картинки (их видно в лаке кузова), кустов и камней там нет вовсе. То же правило — в forest_far.gdshader
+				var behind := far > 9.0 and dx * _look.x + dz * _look.y < far * _edge - CROWN
 				for k in _pools.size():
 					var pool := _pools[k]
-					if far < pool.from - STEP - 0.5 or far > pool.to + STEP + 0.5 or behind or not pool.packs.has(row[2]):
+					if far < pool.from - STEP - 0.5 or far > pool.to + STEP + 0.5 or behind and not pool.shadow or not pool.packs.has(row[2]):
 						continue
 					if not data[k].has(row[2]):
 						data[k][row[2]] = PackedFloat32Array()
@@ -304,6 +346,8 @@ func _build_far() -> void:
 	var sizes: PackedFloat32Array = pack.get_meta(&"sizes")
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://world/nature/forest_far.gdshader")
+	mat.set_shader_parameter("crown", CROWN)
+	_far_mat = mat
 	mat.set_shader_parameter("far_map", ImageTexture.create_from_image(pack.get_meta(&"image")))
 	mat.set_shader_parameter("cells", Vector2(sizes.size(), ForestPlants.SIDES))
 	mat.set_shader_parameter("sink", ForestPlants.SINK)
@@ -362,6 +406,12 @@ func _build_far() -> void:
 			add_child(shade)
 
 
+## Где в мире лежат land_map и slope_map: точка сетки — в середине точки карты.
+func _set_land(mat: ShaderMaterial) -> void:
+	mat.set_shader_parameter("land_from", ForestGround.LAND.position - Vector2.ONE * ForestGround.CELL * 0.5)
+	mat.set_shader_parameter("land_size", Vector2(ForestGround.NX, ForestGround.NZ) * ForestGround.CELL)
+
+
 # --- трава ----------------------------------------------------------------
 
 func _build_grass() -> void:
@@ -370,7 +420,7 @@ func _build_grass() -> void:
 	var side: float = _see.grass * 1.6
 	_grass_mat.set_shader_parameter("land_map", _maps.land_map)
 	_grass_mat.set_shader_parameter("mean", _grass_mean())
-	_grass_mat.set_shader_parameter("land_size", ProvingGround.N * ProvingGround.CELL)
+	_set_land(_grass_mat)
 	_grass_mat.set_shader_parameter("side", side)
 	_grass_mat.set_shader_parameter("reach", _see.grass)
 	if Gfx.ultra:
@@ -417,44 +467,51 @@ func _grass_mean() -> Vector3:
 
 ## land_map: R высота земли, G густота травы; на дороге, на площадке и в грязи травы нет. slope_map: наклон по x и z.
 func _build_maps() -> void:
-	const N := ProvingGround.N
+	const NX := ForestGround.NX
+	const NZ := ForestGround.NZ
+	const CELL := ForestGround.CELL
 	var rows: Array[PackedFloat32Array] = []
-	rows.resize(N)
+	rows.resize(NZ)
 	var task := WorkerThreadPool.add_group_task(func(j: int) -> void:
 		var row := PackedFloat32Array()
-		row.resize(N * 2)
-		var z := j * ProvingGround.CELL - ProvingGround.HALF
-		for i in N:
-			var x := i * ProvingGround.CELL - ProvingGround.HALF
+		row.resize(NX * 2)
+		var z := ForestGround.LAND.position.y + j * CELL
+		for i in NX:
+			var x := ForestGround.LAND.position.x + i * CELL
 			row[i * 2] = ground.height(x, z)
 			var d := absf(ground.road.nearest(x, z).x)
 			var free := smoothstep(1.5, 2.3, d) * (1.0 - smoothstep(0.1, 0.5, ground.clearing(x, z))) * (0.0 if ground.mud_depth(x, z) > 0.0 else 1.0)
+			var side := ground.spur_at(x, z)
+			free *= 1.0 - side.y * (1.0 - smoothstep(1.5, 2.3, absf(side.x)))
+			if ground.yard(x, z) > 0.0:
+				var at := x - ProvingLanes.AT.x
+				free *= (1.0 - ground.lanes.bare(at, z)) * (1.0 - ProvingLanes.lane(at, 0.0, 4.0, 4.6) * ProvingLanes.lane(z, 0.0, 92.0, 93.0))
 			var verge := 0.55 * (1.0 - smoothstep(4.0, 9.0, d))
 			row[i * 2 + 1] = free * clampf(1.0 - ground.layout.density(x, z) * 0.9 + verge, 0.05, 1.0)
-		rows[j] = row, N)
+		rows[j] = row, NZ)
 	WorkerThreadPool.wait_for_group_task_completion(task)
 	var data := PackedFloat32Array()
 	for row in rows:
 		data.append_array(row)
-	var img := Image.create_from_data(N, N, false, Image.FORMAT_RGF, data.to_byte_array())
+	var img := Image.create_from_data(NX, NZ, false, Image.FORMAT_RGF, data.to_byte_array())
 	img.convert(Image.FORMAT_RGH)
 	_maps.land_map = ImageTexture.create_from_image(img)
 	var slopes: Array[PackedFloat32Array] = []
-	slopes.resize(N)
+	slopes.resize(NZ)
 	task = WorkerThreadPool.add_group_task(func(j: int) -> void:
 		var row := PackedFloat32Array()
-		row.resize(N * 2)
+		row.resize(NX * 2)
 		var up := rows[maxi(j - 1, 0)]
-		var down := rows[mini(j + 1, N - 1)]
-		for i in N:
-			row[i * 2] = (rows[j][maxi(i - 1, 0) * 2] - rows[j][mini(i + 1, N - 1) * 2]) / (2.0 * ProvingGround.CELL)
-			row[i * 2 + 1] = (up[i * 2] - down[i * 2]) / (2.0 * ProvingGround.CELL)
-		slopes[j] = row, N)
+		var down := rows[mini(j + 1, NZ - 1)]
+		for i in NX:
+			row[i * 2] = (rows[j][maxi(i - 1, 0) * 2] - rows[j][mini(i + 1, NX - 1) * 2]) / (2.0 * CELL)
+			row[i * 2 + 1] = (up[i * 2] - down[i * 2]) / (2.0 * CELL)
+		slopes[j] = row, NZ)
 	WorkerThreadPool.wait_for_group_task_completion(task)
 	data.clear()
 	for row in slopes:
 		data.append_array(row)
-	img = Image.create_from_data(N, N, false, Image.FORMAT_RGF, data.to_byte_array())
+	img = Image.create_from_data(NX, NZ, false, Image.FORMAT_RGF, data.to_byte_array())
 	img.convert(Image.FORMAT_RGH)
 	img.generate_mipmaps()
 	_maps.slope_map = ImageTexture.create_from_image(img)

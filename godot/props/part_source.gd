@@ -40,6 +40,7 @@ func perform(player: Node, _it: Interactable, id: StringName) -> void:
 		var item: CarPart = spawner.spawn(PartScene)
 		item.net_part = part
 		item.net_state = CarPart.new_state(part)
+		item.net_look = 0
 		item.global_transform = player.hand_transform()
 		item.deliver(player.player_id())
 

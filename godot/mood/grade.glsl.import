@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://d1sqen6qebxvh"
+path="res://.godot/imported/grade.glsl-90f8f0faf7fba5d5fbbbacee9e648dcc.res"
+
+[deps]
+
+source_file="res://mood/grade.glsl"
+dest_files=["res://.godot/imported/grade.glsl-90f8f0faf7fba5d5fbbbacee9e648dcc.res"]
+
+[params]
+

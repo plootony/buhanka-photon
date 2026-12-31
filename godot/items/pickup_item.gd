@@ -41,6 +41,7 @@ var _orphan_timer := 0.0
 
 func _ready() -> void:
 	add_to_group("items")
+	process_priority = 20  # после игрока: предмет в руке не отстаёт на кадр
 	collision_layer = Net.LAYER_ITEMS
 	collision_mask = Net.LAYER_WORLD | Net.LAYER_ITEMS
 	sync.authority_requested.connect(_on_authority_requested)
@@ -62,9 +63,9 @@ func _physics_process(delta: float) -> void:
 func _float_in_mud() -> void:
 	if freeze or not sync.has_authority():
 		return
-	var mud := get_tree().get_first_node_in_group(&"mud") as MudField
 	var c := to_global(center_of_mass)
-	if mud == null or not mud.contains(c):
+	var mud := MudField.under(get_tree(), c)
+	if mud == null:
 		return
 	var depth := mud.surface(c.x, c.z) + 0.03 - c.y
 	if depth > 0.0:
@@ -79,6 +80,9 @@ func _orphan_tick(delta: float) -> void:
 	if _orphan_timer < 1.0:
 		return
 	_orphan_timer = 0.0
+	if sync.has_authority() and not freeze and Land.lost(to_global(center_of_mass)): # утонул или провалился — на берег
+		global_position += Land.ashore(to_global(center_of_mass)) - to_global(center_of_mass)
+		linear_velocity = Vector3.ZERO
 	if Net.local_id() == 0 or is_instance_valid(net_holder):
 		return
 	if sync.has_authority():
@@ -130,10 +134,10 @@ func drop(player: Node) -> void:
 		# Кладём в салон: дальше предмет едет вместе с машиной.
 		net_vehicle = bus
 		# Ставим ровно на пол салона и не даём положить предмет «сквозь стену».
-		var turn := (bus.global_basis.inverse() * global_basis).orthonormalized()
+		var turn := (bus.seen().basis.inverse() * global_basis).orthonormalized()
 		turn = Basis(Quaternion(turn.y, Vector3.UP)) * turn
 		var room := Transform3D(turn, Vector3.ZERO) * rest_box()
-		var local := bus.world_to_local(drop_point)
+		var local := bus.seen().affine_inverse() * drop_point  # рука стоит там, где машина видна
 		var box: AABB = bus.cargo_bounds
 		net_local_pos = Vector3(
 			clampf(local.x, box.position.x - room.position.x, box.end.x - room.end.x),
@@ -232,7 +236,7 @@ func _update_attached() -> void:
 	if is_instance_valid(net_holder):
 		global_transform = held_transform(net_holder.hand_transform())
 	elif is_instance_valid(net_vehicle):
-		global_transform = (net_vehicle as Node3D).global_transform * Transform3D(Basis(net_local_rot), net_local_pos)
+		global_transform = (net_vehicle as Bukhanka).seen() * Transform3D(Basis(net_local_rot), net_local_pos)
 	_apply_physics_state()
 
 
@@ -246,6 +250,11 @@ func _apply_physics_state() -> void:
 	# В руке или в салоне физика выключена и коллизий нет, чтобы не толкать машину.
 	# Свободный предмет падает у владельца, у остальных его ведёт forecast Fusion.
 	freeze = attached
+	# Привязанный стоит точно по кадру, свободный сглаживается между шагами физики.
+	var mode := PHYSICS_INTERPOLATION_MODE_OFF if attached else PHYSICS_INTERPOLATION_MODE_INHERIT
+	if physics_interpolation_mode != mode:
+		physics_interpolation_mode = mode
+		reset_physics_interpolation()
 	freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
 	var mine: bool = sync.has_authority()
 	gravity_scale = 1.0 if mine else 0.0  # чужую копию ведёт сеть, иначе она проваливается в землю

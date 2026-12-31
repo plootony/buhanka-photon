@@ -1,11 +1,10 @@
-extends Node3D
+extends "res://tests/base_test.gd"
 ## Звуки мотора, пар и дым: сила эффектов на порогах, что играет и дымит в каждом состоянии, чужая копия, клавиша звука.
 ## Картинку и сам звук тест не проверяет.
 ##   godot --headless --fixed-fps 120 --path godot tests/fx_test.tscn
 
 const Sound := preload("res://vehicle/engine_sound.gd")
 const Smoke := preload("res://vehicle/engine_smoke.gd")
-const LocalSync := preload("res://game/local_sync.gd")
 const P := Bukhanka.Part
 
 
@@ -25,21 +24,8 @@ class Worn extends Bukhanka:
 		return fake_refusal
 
 
-## Владение по желанию теста.
-class Owner extends LocalSync:
-	var mine := true
-
-	func has_authority() -> bool:
-		return mine
-
-
-var failed := 0
 var bus: Worn
 var camera := Camera3D.new()
-
-
-func _ready() -> void:
-	_run.call_deferred()
 
 
 func _run() -> void:
@@ -59,15 +45,7 @@ func _run() -> void:
 	await _mud_layer()
 	bus.free()
 	await _remote()
-	await _key()
-	print("ИТОГ: ", "все проверки пройдены" if failed == 0 else "не пройдено: %d" % failed)
-	get_tree().quit(failed)
-
-
-func check(title: String, ok: bool, info := "") -> void:
-	if not ok:
-		failed += 1
-	print("[%s] %s  %s" % ["ok" if ok else "НЕТ", title, info])
+	await _sound_key()
 
 
 func _wait(seconds: float) -> void:
@@ -82,19 +60,8 @@ func _quiet(car := bus) -> void:
 
 
 ## Стоит на месте и сама ничего не считает: состояние задаёт тест.
-func _car(mine: bool) -> Worn:
-	var car := (load("res://vehicle/bukhanka.tscn") as PackedScene).instantiate()
-	car.set_script(Worn)
-	var old := car.get_node(^"FusionSharedReplicator")
-	car.remove_child(old)
-	old.free()
-	var sync := Owner.new()
-	sync.mine = mine
-	sync.name = "FusionSharedReplicator"
-	car.add_child(sync)
-	add_child(car)
-	car.set_physics_process(false)
-	(car as Bukhanka).freeze = true
+func _car(mine: bool, script: GDScript = Worn) -> Bukhanka:
+	var car := _still_car(mine, script)
 	await _wait(0.05)
 	return car
 
@@ -379,7 +346,7 @@ func _mud_layer() -> void:
 	check("На чистой машине слоя грязи нет", got.is_empty(), str(got))
 	mud._built = false
 	got = await layered.call()
-	check("Пока шейдер не собран, слой висит и на чистой машине", got.size() == 13, str(got))
+	check("Пока шейдер не собран, слой висит и на чистой машине", got.size() == 15, str(got))  # с двумя номерами
 	mud._built = true
 	# Шину спустило, пока колесо чистое: слой появится позже и должен лечь по сплющенной
 	var ground := StaticBody3D.new()
@@ -401,14 +368,14 @@ func _mud_layer() -> void:
 	check("Слой сплющен так же, как шина", same and absf(layer.get_shader_parameter(&"ground") - 0.3) < 0.01, str(layer.get_shader_parameter(&"ground")) if layer else "")
 	mud.body_dirt = 0.5
 	got = await layered.call()
-	check("Грязен кузов: слой на нём и на дверях", got.size() == 8 and "BodyMesh" in got and "Doors/Door4/Mesh" in got, str(got))
+	check("Грязен кузов: слой на нём и на дверях", got.size() == 10 and "BodyMesh" in got and "Doors/Door4/Mesh" in got, str(got))
 	mud.clean()
 	got = await layered.call()
 	check("После мойки слоя нет", got.is_empty(), str(got))
 	bus.sync.mine = false
 	bus.net_dirt = 128
 	got = await layered.call()
-	check("У чужой машины слой по net_dirt", got.size() == 6 and "BodyMesh" in got, str(got))
+	check("У чужой машины слой по net_dirt", got.size() == 8 and "BodyMesh" in got, str(got))
 	bus.sync.mine = true
 	mud.clean()
 	bus.net_tires = bus.net_tires & ~(255 << 16)
@@ -454,12 +421,12 @@ func _remote() -> void:
 
 # ---------------------------------------------------------------- Клавиша
 
-func _key() -> void:
-	var main: Node3D = load("res://game/main.tscn").instantiate()
+func _sound_key() -> void:
+	var main: Node3D = load("res://game/polygon.tscn").instantiate()
 	add_child(main)
 	await _wait(0.1)
 	var hud := main.get_node(^"HUD")
-	check("Звук включён, клавиша подписана в меню", not AudioServer.is_bus_mute(0) and hud.keys_label.text == "P звук", hud.keys_label.text)
+	check("Звук включён, клавиша подписана в меню", not AudioServer.is_bus_mute(0) and hud.keys_label.text == "F3 график fps   P звук", hud.keys_label.text)
 	var nick: LineEdit = main.nick_edit
 	nick.clear()
 	nick.grab_focus()
@@ -482,13 +449,3 @@ func _key() -> void:
 				if e is InputEventKey and e.physical_keycode == KEY_P:
 					same.append(action)
 	check("Клавиша больше ничем не занята", same.is_empty(), str(same))
-
-
-func _tap(key: Key, unicode := 0) -> void:
-	for down: bool in [true, false]:
-		var ev := InputEventKey.new()
-		ev.physical_keycode = key
-		ev.unicode = unicode
-		ev.pressed = down
-		Input.parse_input_event(ev)
-		Input.flush_buffered_events()

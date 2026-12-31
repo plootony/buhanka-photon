@@ -1,10 +1,12 @@
 shader_type spatial;
 render_mode world_vertex_coords, cull_disabled, shadows_disabled;
 #include "res://world/nature/forest_cover.gdshaderinc"
+#include "res://world/nature/forest_noise.gdshaderinc"
 // Сухая трава вокруг камеры. Пачка одна и никогда не меняется: вершинный шейдер сам переставляет пучки вслед за камерой,
 // так что каждый стоит на своём месте в мире. Высоту земли и густоту берёт из land_map: R — высота, G — густота.
 uniform sampler2D land_map : filter_linear, repeat_disable;
-uniform float land_size = 200.5; // 401 точка по 0,5 м
+uniform vec2 land_from = vec2(-100.25); // что накрывает карта: угол и размер, м
+uniform vec2 land_size = vec2(360.5, 200.5);
 uniform float gain = 1.6;
 uniform vec3 eye;
 uniform vec2 ahead; // середина квадрата травы, сдвинута вперёд по взгляду
@@ -18,16 +20,10 @@ uniform float snow : hint_range(0.0, 1.0) = 0.0;
 varying vec3 tint;
 varying float fine;
 
-float hash(vec2 p) {
-	uvec2 q = uvec2(ivec2(p) + 32768) * uvec2(1597334677u, 3812015801u);
-	uint n = (q.x ^ q.y) * 1597334677u;
-	return float(n >> 8u) / 16777215.0;
-}
-
 void vertex() {
 	vec2 base = MODEL_MATRIX[3].xz;
 	vec2 at = base + side * floor((ahead - base) / side + 0.5);
-	vec4 land = textureLod(land_map, at / land_size + 0.5, 0.0);
+	vec4 land = textureLod(land_map, (at - land_from) / land_size, 0.0);
 	vec2 id = floor(at * 8.0);
 	float a = hash(id) * TAU, lot = hash(id + 57.0);
 	float far = distance(at, eye.xz);

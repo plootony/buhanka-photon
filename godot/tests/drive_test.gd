@@ -1,4 +1,4 @@
-extends Node3D
+extends "res://tests/base_test.gd"
 ## Автотесты езды без сети: физика машины, полигон и грязь. Перенесены из прошлого проекта.
 ## Передачи переключает робот (game/robot_driver.gd), механика без него — tests/gear_test.gd.
 ##   godot --headless --fixed-fps 120 --path godot tests/drive_test.tscn            (все подряд)
@@ -20,21 +20,24 @@ const GROUPS := {
 
 const MUD_FMT := "выехал=%s за %.1f с, z=%.1f, глубина %.2f м, на мостах %.0f Н"
 
+## Все x в проверках — от бетонки полигона. Где она в мире, знают только put(), here() и лучи; по z сдвига нет.
+const X0 := ProvingLanes.AT.x
+
 var car: Bukhanka
-var ground: ProvingGround
+var ground: ForestGround
 var robot := RobotDriver.new() ## Переключает передачи за водителя
 var order := Vector3.ZERO ## Что просит drive()
-var failed := 0
 
 
 func _ready() -> void:
 	var world := self
-	ground = ProvingGround.new()
-	ground.name = "ProvingGround"
+	ground = ForestGround.new()
+	ground.name = "Ground"
+	ground.visible_forest = false
 	world.add_child(ground)
 	var mud := MudField.new()
-	mud.name = "Mud"
-	mud.position = Vector3(62, 0, 35)
+	mud.name = "MudPit"
+	mud.position = Vector3(X0 + 62, 0, 35)
 	world.add_child(mud)
 	car = load("res://vehicle/bukhanka.tscn").instantiate()
 	world.add_child(car)
@@ -45,7 +48,7 @@ func _ready() -> void:
 	get_tree().physics_frame.connect(func() -> void:
 		robot.drive(car, order, 1.0 / 120.0)
 		car._simulate(1.0 / 120.0))
-	_run.call_deferred()
+	super()
 
 
 func _run() -> void:
@@ -55,26 +58,20 @@ func _run() -> void:
 		if wanted.is_empty() or g in wanted:
 			for f: String in GROUPS[g]:
 				await call(f)
-	print("ИТОГ: ", "все проверки пройдены" if failed == 0 else "не пройдено: %d" % failed)
-	get_tree().quit(failed)
-
-
-func check(title: String, ok: bool, info := "") -> void:
-	if not ok:
-		failed += 1
-	print("[%s] %s  %s" % ["ok" if ok else "НЕТ", title, info])
-
-
-func _ticks(n: int) -> void:
-	for _i in n:
-		await get_tree().physics_frame
 
 
 func drive(x: float, y := 0.0, hand := 0.0) -> void:
 	order = Vector3(x, y, hand)
 
 
+## Место машины от бетонки полигона.
+func here() -> Vector3:
+	return car.frame().origin - ProvingLanes.AT
+
+
+## Поставить машину. x, z — от бетонки полигона.
 func put(x: float, z: float, yaw := 0.0, awd := false, low := false, lock := false) -> void:
+	x += X0
 	drive(0.0, 0.0, 1.0)
 	car.four_wheel_drive = awd
 	car.low_range = low
@@ -95,7 +92,7 @@ func tilt() -> float:
 
 ## Удерживает полосу: подруливает к x = lane
 func steer_to(lane: float) -> float:
-	var err := car.frame().origin.x - lane
+	var err := here().x - lane
 	var yaw := car.frame().basis.get_euler().y
 	return clampf(yaw * 2.5 - err * 0.25, -1.0, 1.0)
 
@@ -104,9 +101,10 @@ func _collision_matches() -> void:
 	var worst := 0.0
 	var space := car.get_world_3d().direct_space_state
 	for p in [Vector2(0, 0), Vector2(32.3, -5.2), Vector2(62, 35), Vector2(-64.8, -20.1), Vector2(66, -40), Vector2(-33.2, -6)]:
-		var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, 40, p.y), Vector3(p.x, -40, p.y), 1, [car.get_rid()])
+		var x: float = p.x + X0
+		var q := PhysicsRayQueryParameters3D.create(Vector3(x, 40, p.y), Vector3(x, -40, p.y), 1, [car.get_rid()])
 		var hit := space.intersect_ray(q)
-		worst = maxf(worst, 99.0 if hit.is_empty() else absf(hit.position.y - ground.height(p.x, p.y)))
+		worst = maxf(worst, 99.0 if hit.is_empty() else absf(hit.position.y - ground.height(x, p.y)))
 	check("Коллизия совпадает с рельефом", worst < 0.06, "расхождение %.3f м" % worst)
 
 
@@ -198,9 +196,9 @@ func _turn() -> void:
 
 
 func _climb(z0: float, z1: float, awd: bool, low: bool) -> Array:
-	await put(ProvingGround.LANE_HILLS, z0, 0.0, awd, low)
+	await put(ProvingLanes.LANE_HILLS, z0, 0.0, awd, low)
 	for i in 120 * 25:
-		drive(1.0, steer_to(ProvingGround.LANE_HILLS))
+		drive(1.0, steer_to(ProvingLanes.LANE_HILLS))
 		await get_tree().physics_frame
 		if car.frame().origin.z < z1:
 			return [true, i / 120.0, car.speed * 3.6]
@@ -219,7 +217,7 @@ func _hills() -> void:
 
 
 func _hold_on_slope() -> void:
-	await put(ProvingGround.LANE_HILLS, 42.5)
+	await put(ProvingLanes.LANE_HILLS, 42.5)
 	drive(0.0, 0.0, 1.0)
 	var p := car.frame().origin
 	await _ticks(600)
@@ -228,13 +226,13 @@ func _hold_on_slope() -> void:
 
 
 func _twist_run(lock: bool) -> Array:
-	await put(ProvingGround.LANE_TWIST, 54, 0.0, true, true, lock)
+	await put(ProvingLanes.LANE_TWIST, 54, 0.0, true, true, lock)
 	var airborne := 0
 	var range_f := 0.0
 	var spread := 0.0
 	var i := 0
 	while i < 120 * 60 and car.frame().origin.z > -50.0:
-		drive(0.55 if car.speed < 2.5 else 0.0, steer_to(ProvingGround.LANE_TWIST))
+		drive(0.55 if car.speed < 2.5 else 0.0, steer_to(ProvingLanes.LANE_TWIST))
 		await get_tree().physics_frame
 		i += 1
 		range_f = maxf(range_f, absf(car.travel[0] - car.travel[1]))
@@ -253,14 +251,14 @@ func _twist() -> void:
 
 
 func _bumps() -> void:
-	await put(ProvingGround.LANE_BUMPS, 56)
+	await put(ProvingLanes.LANE_BUMPS, 56)
 	var body := 0.0
 	var wheel := 0.0
 	var min_y := 99.0
 	var max_y := -99.0
 	var top := 0.0
 	for i in 120 * 40:
-		drive(0.5 if car.speed < 8.0 else 0.0, steer_to(ProvingGround.LANE_BUMPS))
+		drive(0.5 if car.speed < 8.0 else 0.0, steer_to(ProvingLanes.LANE_BUMPS))
 		await get_tree().physics_frame
 		var z := car.frame().origin.z
 		if z < 42 and z > 16:
@@ -277,10 +275,10 @@ func _bumps() -> void:
 
 
 func _steps() -> void:
-	await put(ProvingGround.LANE_STEPS, 58, 0.0, true)
+	await put(ProvingLanes.LANE_STEPS, 58, 0.0, true)
 	var top := 0.0
 	for i in 120 * 40:
-		drive(0.6 if car.speed < 3.5 else 0.0, steer_to(ProvingGround.LANE_STEPS))
+		drive(0.6 if car.speed < 3.5 else 0.0, steer_to(ProvingLanes.LANE_STEPS))
 		await get_tree().physics_frame
 		top = maxf(top, tilt())
 		if car.frame().origin.z < -8:
@@ -288,7 +286,7 @@ func _steps() -> void:
 	check("Брёвна и ступени до 22 см", car.frame().origin.z < -8 and top < 25, "z=%.1f, макс. наклон %.1f°" % [car.frame().origin.z, top])
 	var air := 0
 	for i in 120 * 8:
-		drive(1.0 if i < 400 else -1.0 if car.speed > 0.5 else 0.0, steer_to(ProvingGround.LANE_STEPS))
+		drive(1.0 if i < 400 else -1.0 if car.speed > 0.5 else 0.0, steer_to(ProvingLanes.LANE_STEPS))
 		await get_tree().physics_frame
 		top = maxf(top, tilt())
 		if not (car.on_ground[0] or car.on_ground[1] or car.on_ground[2] or car.on_ground[3]):
@@ -321,11 +319,11 @@ func _mud() -> void:
 	var r: Array = await cross_mud(57.5, true, true, false)
 	check("Мелко: 4×4 с пониженной", r[0], MUD_FMT % r)
 	# Колея: поперечный срез на середине пути
-	var rest := mud.rest(56.75, 35)
+	var rest := mud.rest(X0 + 56.75, 35)
 	var rut := 1.0
 	var berm := -1.0
 	for k in 60:
-		var x := 55.0 + k * 0.05
+		var x := X0 + 55.0 + k * 0.05
 		var d := mud.surface(x, 35) - mud.rest(x, 35)
 		rut = minf(rut, d)
 		berm = maxf(berm, d)
@@ -432,7 +430,7 @@ func _run_on(states: Array, awd := false) -> Vector3:
 	for i in 360:
 		drive(0.6)
 		await get_tree().physics_frame
-	pull = car.frame().origin.x
+	pull = here().x
 	set_tires(states)
 	await put(0, 85, 0.0, awd)
 	var top := 0.0

@@ -1,11 +1,13 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://vehicle/lamp.gdshader" id="s"]
 
 [resource]
 resource_name = "LensAmber"
 render_priority = -1
-transparency = 1
-cull_mode = 2
-albedo_color = Color(0.86504203, 0.3491902, 0.03876, 0.54)
-roughness = 0.06
-emission_enabled = true
-emission = Color(0.12526172, 0.025840001, 0.00077519997, 1)
+shader = ExtResource("s")
+shader_parameter/glow = Color(1, 0.30, 0.01, 1)
+shader_parameter/tint = Color(0.865, 0.349, 0.039, 0.54)
+shader_parameter/center = Vector3(0.671, 0.771, 0)
+shader_parameter/radius = 0.03
+shader_parameter/split = 1.0

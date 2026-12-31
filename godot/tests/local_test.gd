@@ -1,19 +1,15 @@
-extends Node3D
-## Проверки локального теста: настоящая game/main.tscn без Photon, один игрок проходит всё подряд.
+extends "res://tests/base_test.gd"
+## Проверки локального теста: настоящая game/polygon.tscn без Photon, один игрок проходит всё подряд.
 ## Зовём публичные функции, а не клавиши, поэтому раскладка на проверки не влияет.
 ##   godot --headless --fixed-fps 120 --path godot tests/local_test.tscn
 
 const P := Bukhanka.Part
 
-var failed := 0
 var main: Node3D
 var bus: Bukhanka
 var me: NetPlayer
+var _spare := []  # запасные двери у склада
 var _statuses := []  # любые шаги подключения Fusion
-
-
-func _ready() -> void:
-	_run.call_deferred()
 
 
 func _run() -> void:
@@ -31,19 +27,6 @@ func _run() -> void:
 		await _tire()
 		await _rescue()
 	check("Fusion не подключался", _statuses.is_empty() and not Fusion.is_connected_to_photon() and not Fusion.is_in_room(), str(_statuses))
-	print("ИТОГ: ", "все проверки пройдены" if failed == 0 else "не пройдено: %d" % failed)
-	get_tree().quit(failed)
-
-
-func check(title: String, ok: bool, info := "") -> void:
-	if not ok:
-		failed += 1
-	print("[%s] %s  %s" % ["ok" if ok else "НЕТ", title, info])
-
-
-func _ticks(n: int) -> void:
-	for i in n:
-		await get_tree().physics_frame
 
 
 ## Ждёт условия не дольше seconds, возвращает, дождались ли.
@@ -63,17 +46,18 @@ func _go(at: Vector3) -> void:
 
 
 func _parts() -> Array:
-	return get_tree().get_nodes_in_group(&"items").filter(func(i: Node) -> bool: return i is CarPart and not i.is_queued_for_deletion())
+	return get_tree().get_nodes_in_group(&"items").filter(func(i: Node) -> bool: return i is CarPart and i not in _spare and not i.is_queued_for_deletion())
 
 
 # ---------------------------------------------------------------- Проверки
 
 func _start() -> void:
 	Fusion.connection_status_changed.connect(func(s: Variant = null) -> void: _statuses.append(s))
-	main = load("res://game/main.tscn").instantiate()
+	main = load("res://game/polygon.tscn").instantiate()
 	add_child(main)
 	await _ticks(2)
 	check("В меню никто не появился", get_tree().get_nodes_in_group(&"players").is_empty() and main.menu.visible)
+	main.look_pick.select(LookRoll.Mode.PERFECT)  # без заметок об износе, их проверяет look_test
 	(main.get_node(^"HUD/Menu/Local") as Button).pressed.emit()
 	await _ticks(5)
 	bus = get_tree().get_first_node_in_group(&"vehicles") as Bukhanka
@@ -83,9 +67,11 @@ func _start() -> void:
 	check("Спавнер один", get_tree().get_nodes_in_group(&"spawner").size() == 1)
 	if bus == null or me == null:
 		return
+	_spare = _parts()
+	check("Две запасные левые передние двери", _spare.size() == 2 and _spare.all(func(i: CarPart) -> bool: return i.net_part == P.DOOR_0))
 	var barrels := main.get_children().filter(func(n: Node) -> bool: return n is Barrel).size()
-	var points: int = (main.get_node(^"ProvingGround") as ProvingGround).barrel_points().size()
-	check("Канистры и бочки", get_tree().get_nodes_in_group(&"items").size() == 4 and barrels == points and points > 0, "бочек %d" % barrels)
+	var points: int = (main.get_node(^"Ground") as ForestGround).barrel_points().size()
+	check("Канистры и бочки", get_tree().get_nodes_in_group(&"items").size() == 4 + _spare.size() and barrels == points and points > 0, "бочек %d" % barrels)
 	var spawn: Vector3 = main.spawn_points.get_child(Net.local_id()).global_position
 	check("Персонаж на своей точке", me.global_position.distance_to(spawn) < 0.5 and me.net_world_pos.distance_to(spawn) < 0.5, str(me.net_world_pos))
 	check("Камера своя", me.camera.current)
@@ -235,13 +221,10 @@ func _look(at: Vector3) -> void:
 
 
 func _hold(key: Key, seconds: float) -> void:
-	for down: bool in [true, false]:
-		var ev := InputEventKey.new()
-		ev.physical_keycode = key
-		ev.pressed = down
-		Input.parse_input_event(ev)
-		Input.flush_buffered_events()
-		await _ticks(roundi(seconds * 120.0) if down else 3)
+	_key(key, true)
+	await _ticks(roundi(seconds * 120.0))
+	_key(key, false)
+	await _ticks(3)
 
 
 func _texts() -> Array:
@@ -394,8 +377,8 @@ func _tire() -> void:
 
 
 func _rescue() -> void:
-	var mud := get_tree().get_first_node_in_group(&"mud") as MudField
-	var at := Vector3(58.5, 0.0, 40.0)
+	var mud := main.get_node(^"MudPit") as MudField
+	var at := ProvingLanes.AT + Vector3(58.5, 0.0, 40.0)
 	bus.place(Transform3D(Basis.IDENTITY, Vector3(at.x, mud.surface(at.x, at.z) + 0.6, at.z)))
 	await _ticks(60)
 	await _sit()
@@ -407,7 +390,7 @@ func _rescue() -> void:
 	bus.override_input = Vector3(0.0, 0.0, 1.0)
 	bus.perform_driver(&"reset_mud")
 	check("Сброс грязи: ровно и чисто", mud.touched_tiles().is_empty() and effects.body_dirt == 0.0 and effects.wheel_dirt[2] == 0.0)
-	bus.place(Transform3D(Basis(Vector3.BACK, PI), Vector3(0.0, 2.5, 40.0)))
+	bus.place(Transform3D(Basis(Vector3.BACK, PI), ProvingLanes.AT + Vector3(0.0, 2.5, 40.0)))
 	await _ticks(120)
 	var lying := bus.global_basis.y.y
 	bus.perform_driver(&"respawn")

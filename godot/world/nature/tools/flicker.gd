@@ -17,9 +17,9 @@ func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	out = args[0]
 	DirAccess.make_dir_recursive_absolute(out)
-	main = load("res://world/nature/forest_main.tscn").instantiate()
+	main = load("res://game/polygon.tscn").instantiate()
 	add_child(main)
-	ground = main.get_node(^"ProvingGround")
+	ground = main.get_node(^"Ground")
 	_run.call_deferred(args.slice(1))
 
 
