@@ -435,9 +435,10 @@ func _local_tick(delta: float) -> void:
 			net_local_pos = bus.interior_to_local(global_position)
 		else:
 			if Land.lost(global_position):
+				if Land.height(global_position.x, global_position.z) < Land.WATER:
+					_hud_toast("Вы выбрались на берег")
 				global_position = Land.ashore(global_position)
 				velocity = Vector3.ZERO
-				_hud_toast("Вы выбрались на берег")
 			net_world_pos = global_position
 	_wheel_time = _wheel_time + delta if net_seat == 0 else 0.0
 	_feel_push(bus, delta)
@@ -610,12 +611,19 @@ func _look_at_target() -> Interactable:
 		query.collide_with_areas = true
 		query.collide_with_bodies = false
 		var hit := get_world_3d().direct_space_state.intersect_ray(query)
-		if hit.is_empty() or head.global_position.distance_to(hit.position) > REACH:
+		var spot: Vector3 = hit.get("position", query.to)
+		var lying := ItemTable.live.aim(from, spot) if ItemTable.live else []
+		if lying:
+			spot = lying[1]
+		if (hit.is_empty() and lying.is_empty()) or head.global_position.distance_to(spot) > REACH:
 			return null
-		var at := ray.to_local(hit.position)
+		var at := ray.to_local(spot)
 		ray.target_position = at + at.normalized() * 0.05
 	ray.force_raycast_update()
-	return ray.get_collider() as Interactable
+	var seen := ray.get_collider() as Interactable
+	# Лежащий предмет — строка списка, зоны у него нет: он ближе зоны, в которую попал луч?
+	var row := ItemTable.live.aim(ray.global_position, ray.get_collision_point() if seen else ray.to_global(ray.target_position)) if ItemTable.live else []
+	return row[0] if row else seen
 
 
 func _perform(a: Dictionary) -> void:

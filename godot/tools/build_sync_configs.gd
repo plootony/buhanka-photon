@@ -14,10 +14,11 @@ const CONFIGS := {
 		"net_vid", "net_steer", "net_throttle", "net_brake", "net_seats", "net_doors", "net_parts", "net_tires", "net_travel", "net_omega",
 		"net_drive", "net_dirt", "net_engine", "net_pour", "net_wear", "net_extra", "net_looks", "net_lights",
 	],
-	"res://items/item_sync.tres": ["net_holder_id", "net_vehicle_id", "net_local_pos", "net_local_rot", "net_fluid", "net_amount"],
+	"res://items/item_sync.tres": ["net_holder_id", "net_vehicle_id", "net_local_pos", "net_local_rot", "net_fluid", "net_amount", "net_row"],
+	"res://items/table_sync.tres": ["net_rev"],
 	"res://props/barrel_sync.tres": ["net_ready"],
 	"res://game/sky_clock_sync.tres": ["net_time", "net_clear"],
-	"res://parts/part_sync.tres": ["net_holder_id", "net_vehicle_id", "net_local_pos", "net_local_rot", "net_part", "net_state", "net_look"],
+	"res://parts/part_sync.tres": ["net_holder_id", "net_vehicle_id", "net_local_pos", "net_local_rot", "net_part", "net_state", "net_look", "net_row"],
 }
 const ARRAYS := {"net_seats": 4, "net_looks": 22} ## Массивы целых и их размер
 

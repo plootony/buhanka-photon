@@ -9,6 +9,9 @@ extends RigidBody3D
 ##   - Передать: держащий пишет net_holder = другой игрок и отпускает владение,
 ##     новый держатель видит себя в net_holder и забирает предмет.
 ##   - Положить в салоне: предмет «приклеивается» к машине (net_vehicle + локальная позиция).
+##
+## Лежащий предмет ничего не считает: скрипты работают, только пока он в руках, в машине или движется у владельца.
+## Будят его смена полей и владельца и толчок (stir), редкое проверяет общий обход (ItemRounds → look_round).
 
 const ActionHold := preload("res://interaction/action_hold.gd")
 
@@ -18,8 +21,23 @@ const ActionHold := preload("res://interaction/action_hold.gd")
 @onready var use_area: Interactable = $Use
 
 # --- Реплицируемые свойства ---
-var net_holder_id := 0   ## номер игрока, у которого предмет в руках
-var net_vehicle_id := 0  ## номер машины, в салоне которой лежит предмет
+var net_holder_id := 0:   ## номер игрока, у которого предмет в руках
+	set(v):
+		if net_holder_id != v:
+			net_holder_id = v
+			stir()
+			if v and ItemTable.live and is_inside_tree(): # взяли: лежавшее сверху должно упасть, у кого бы оно ни считалось
+				ItemTable.live.wake_around(global_position)
+var net_vehicle_id := 0:  ## номер машины, в салоне которой лежит предмет
+	set(v):
+		if net_vehicle_id != v:
+			net_vehicle_id = v
+			stir()
+var net_row := 0: ## номер строки ItemTable, из которой предмет вышел; с минусом — в которую уходит (тогда его уже никому не отдаём)
+	set(v):
+		net_row = v
+		if ItemTable.live:
+			ItemTable.live.arrived(self)
 var net_local_pos := Vector3.ZERO
 var net_local_rot := Quaternion.IDENTITY
 
@@ -35,8 +53,9 @@ var net_vehicle: Node:
 	set(v):
 		net_vehicle_id = v.net_vid if v else 0
 
+var _calm := 0 ## Сколько секунд лежит
 var _want_pickup := false
-var _orphan_timer := 0.0
+var _afloat := false ## Спит на поверхности грязи
 
 
 func _ready() -> void:
@@ -47,42 +66,94 @@ func _ready() -> void:
 	sync.authority_requested.connect(_on_authority_requested)
 	sync.authority_changed.connect(_on_authority_changed)
 	sync.authority_response.connect(_on_authority_response)
+	sync.spawned.connect(stir)
+	sleeping_state_changed.connect(stir)
+	Net.rounds.join(self)
 
 
-func _physics_process(delta: float) -> void:
+## Что-то изменилось: скрипты работают снова, пока предмет не успокоится.
+func stir() -> void:
+	_calm = 0
+	set_process(true)
+	set_physics_process(true)
+
+
+## Разбудить самим: о таком пробуждении sleeping_state_changed не сообщает.
+func _wake() -> void:
+	sleeping = false
+	stir()
+
+
+func _physics_process(_delta: float) -> void:
 	var me := Net.local_player
-	_orphan_tick(delta)
 	# Мне передали предмет, а прежний владелец его отпустил — забираю.
 	if me and net_holder == me and not sync.has_authority() and sync.get_owner_id() == 0:
 		sync.want_authority(true)
 	_update_attached()
 	_float_in_mud()
+	var tied := net_holder_id != 0 or net_vehicle_id != 0
+	set_process(tied)
+	set_physics_process(tied or is_moving())
+
+
+## Катится или падает, и считаю это я. Чужую копию ведёт сеть, скрипту там делать нечего.
+func is_moving() -> bool:
+	return not freeze and not sleeping and sync.has_authority()
 
 
 ## Предмет не тонет в грязи с головой: лежит на ней, чуть утопая.
 func _float_in_mud() -> void:
-	if freeze or not sync.has_authority():
+	if not is_moving():
 		return
-	var c := to_global(center_of_mass)
-	var mud := MudField.under(get_tree(), c)
-	if mud == null:
-		return
-	var depth := mud.surface(c.x, c.z) + 0.03 - c.y
+	var depth := _mud_depth()
 	if depth > 0.0:
 		linear_velocity = Vector3(linear_velocity.x * 0.9, clampf(depth * 6.0, 0.0, 1.5), linear_velocity.z * 0.9)
 		angular_velocity *= 0.9
 
 
-## Владелец вышел из игры: ничей предмет подбирает мастер-клиент, иначе он зависнет.
-## Предмет, который передают из рук в руки, не трогаем: у него живой net_holder.
-func _orphan_tick(delta: float) -> void:
-	_orphan_timer += delta
-	if _orphan_timer < 1.0:
+## Всплывший сам не уснёт: его всё время поддерживают. Усыпляем, когда успокоился, и будим, когда грязь под ним поднялась или ушла.
+func _doze_in_mud() -> void:
+	var depth := _mud_depth()
+	if sleeping:
+		if depth > 0.04 or (_afloat and depth < -0.02):
+			_wake()
+	elif depth > 0.0 and linear_velocity.length() < 0.1 and angular_velocity.length() < 0.1:
+		_afloat = true
+		sleeping = true
 		return
-	_orphan_timer = 0.0
-	if sync.has_authority() and not freeze and Land.lost(to_global(center_of_mass)): # утонул или провалился — на берег
-		global_position += Land.ashore(to_global(center_of_mass)) - to_global(center_of_mass)
-		linear_velocity = Vector3.ZERO
+	_afloat = _afloat and sleeping
+
+
+## На сколько середина предмета ниже места, где он всплывает, м. Меньше нуля — выше или грязи здесь нет.
+func _mud_depth() -> float:
+	var c := to_global(center_of_mass)
+	var mud := MudField.under(get_tree(), c)
+	return mud.surface(c.x, c.z) + 0.03 - c.y if mud else -1.0
+
+
+## Раз в секунду, из общего обхода.
+func look_round() -> void:
+	_apply_physics_state() # чужую копию Fusion мог перенастроить по-своему
+	if sync.has_authority() and not freeze:
+		var at := to_global(center_of_mass)
+		if Land.lost(at): # утонул или провалился — на берег
+			global_position += Land.ashore(at) - at
+			linear_velocity = Vector3.ZERO
+			_wake()
+		else:
+			_doze_in_mud()
+	var table := ItemTable.live
+	if table and sync.has_authority():
+		_calm = _calm + 1 if _is_still() else 0
+		if table.rows.has(-net_row): # ответ разминулся с толчком, или прежний владелец вышел, не успев убрать предмет
+			table.replace(self)
+		elif _calm >= ItemTable.REST and ItemTable.returning and (net_row < 0 or can_lie()):
+			_calm = 0 # просьба может пропасть вместе с мастером, тогда повторим: без ответа предмет не взять
+			table.put(self)
+	if table and net_row > 0 and table.rows.has(net_row) and table.sync.has_authority(): # новый мастер не знал, что строку уже взяли
+		table.rpc_ask(net_row, sync.get_owner_id())
+	# Владелец вышел из игры: ничей предмет подбирает мастер-клиент, иначе он зависнет.
+	# Предмет, который передают из рук в руки, не трогаем: у него живой net_holder.
 	if Net.local_id() == 0 or is_instance_valid(net_holder):
 		return
 	if sync.has_authority():
@@ -96,18 +167,67 @@ func _process(_delta: float) -> void:
 	_update_attached()
 
 
+# ---------------------------------------------------------------- Строка списка (ItemTable)
+
+## Содержимое предмета, чтобы завести такой же. Виды предметов дополняют.
+func pack() -> PackedByteArray:
+	return PackedByteArray()
+
+
+func unpack(_state: PackedByteArray) -> void:
+	pass
+
+
+## Какая часть содержимого меняет вид.
+func look_key(state: PackedByteArray) -> Variant:
+	return state
+
+
+## Рядом с чужими копиями, которые ведёт сеть, предмет не засыпает, даже когда лежит неподвижно.
+func _is_still() -> bool:
+	return sleeping or (linear_velocity.length() < 0.05 and angular_velocity.length() < 0.05)
+
+
+## Лежит сам по себе и ни на чём подвижном: можно заменить строкой.
+func can_lie() -> bool:
+	if freeze or not _is_still() or net_holder_id != 0 or net_vehicle_id != 0 or not sync.has_authority():
+		return false
+	var at := to_global(center_of_mass)
+	for bus: Bukhanka in get_tree().get_nodes_in_group(&"vehicles"):
+		var p := bus.to_local(at)
+		if absf(p.x) < 1.6 and absf(p.z) < 2.9 and absf(p.y) < 3.5:
+			return false
+	if MudField.under(get_tree(), at) or ItemTable.live.kind_of(self) < 0:
+		return false
+	var down := PhysicsRayQueryParameters3D.create(at, at + Vector3.DOWN * (rest_box().size.length() + 0.2), Net.LAYER_WORLD | Net.LAYER_ITEMS, [get_rid()])
+	var under: Object = get_world_3d().direct_space_state.intersect_ray(down).get("collider")
+	return not under is RigidBody3D or under is ItemTable.RowBody
+
+
+## Не предмет, а образец: с него список снимает вид, вес и подсказки. Сам не виден и ни с чем не сталкивается.
+func become_sample() -> void:
+	remove_from_group(&"items")
+	Net.rounds.leave(self)
+	process_mode = PROCESS_MODE_DISABLED
+	hide()
+	freeze = true
+	collision_layer = 0
+	collision_mask = 0
+	use_area.collision_layer = 0
+
+
 # ---------------------------------------------------------------- Interactable
 
 func get_actions(player: Node, it: Interactable) -> Array:
 	if is_instance_valid(net_holder):
 		return [ActionHold.note("%s у %s" % [display_name, net_holder.net_nickname], it)]
-	if not _in_reach(player):
+	if net_row < 0 or not _in_reach(player):
 		return []
 	return [ActionHold.make(&"take", ActionHold.USE, "взять %s" % display_name, 0.0, "Руки заняты" if player.net_held else "", it)]
 
 
 func perform(player: Node, _it: Interactable, _id: StringName) -> void:
-	if is_instance_valid(net_holder) or player.net_held != null or not _in_reach(player):
+	if net_row < 0 or is_instance_valid(net_holder) or player.net_held != null or not _in_reach(player):
 		return
 	if sync.has_authority():
 		_take(player)
@@ -201,8 +321,11 @@ func _take(player: Node) -> void:
 
 
 func _on_authority_requested(requester_id: int) -> bool:
+	if net_row < 0:
+		return false
 	# Лежащий предмет отдаём любому, из рук не отдаём никому, кроме того, кому передали.
 	if not is_instance_valid(net_holder):
+		_calm = 0 # уйдёт не сразу: попросись он сейчас в список, новый владелец об этом не узнал бы и предметов стало бы два
 		return true
 	return net_holder.sync.get_owner_id() == requester_id
 
@@ -214,6 +337,7 @@ func _on_authority_response(accepted: bool) -> void:
 
 
 func _on_authority_changed(has_auth: bool) -> void:
+	stir()
 	if not has_auth:
 		return
 	# Обнулённое в тот же миг поле до других не доходит (Fusion 3.0.0): у них предмет

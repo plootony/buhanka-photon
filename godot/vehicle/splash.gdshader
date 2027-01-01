@@ -41,6 +41,7 @@ void fragment() {
 		a = (1.0 - smoothstep(0.3, 1.0, r)) * 0.5;
 	}
 	a *= strength * (1.0 - smoothstep(0.65, 1.0, seed.y)) * smoothstep(0.25, 0.7, -VERTEX.z);
+	if (a < 0.003) discard; // пустого в клочьях больше половины, а свет считался и там
 	ALBEDO = TINT;
 	ALPHA = a;
 	ROUGHNESS = 1.0;

@@ -124,30 +124,35 @@ void main() {
 	float rim = smoothstep(5.2, 6.2, edge) * (1.0 - smoothstep(6.8, 8.0, edge)) * mix(1.0, smoothstep(0.3, 0.6, small.g), trees); // узкая полоса у самой обочины
 	float patchy = smoothstep(0.35, 0.75, clump * 0.55 + small.g * 0.45);
 	float island = smoothstep(0.52, 0.8, small.b * 0.5 + clump * 0.5);
-	float high = mix(0.17, 0.42, patchy) * mix(0.7, 1.25, small.r);
+	float high = mix(0.26, 0.50, patchy) * mix(0.7, 1.25, small.r);
 	high = mix(high, mix(0.20, mix(0.48, 0.42, trees), island), verge * mix(0.9, 0.35, trees));
 	high = mix(high, mix(0.29, 0.30, trees) * mix(0.55, 1.25, small.b), rim * 0.5);
-	high *= mix(1.0, 0.7, trees * (1.0 - 0.3 * rim)) * mix(0.55, 1.2, smoothstep(0.3, 0.7, small.g)); // рваный верх, без ровной стены
+	high *= mix(1.0, 0.8, trees * (1.0 - 0.3 * rim)) * mix(0.75, 1.25, smoothstep(0.3, 0.7, small.g)); // рваный верх, без ровной стены
 	float bank = 1.0 - smoothstep(4.0, 9.0, shore);
 	high = mix(high, mix(0.35, 0.85, small.b), bank * 0.8);
-	high *= mix(0.35, 1.0, smoothstep(5.0, 6.8, edge)) * mix(0.5, 1.6, h1 * h1);
+	high *= mix(0.45, 1.0, smoothstep(4.6, 6.2, edge)) * mix(0.7, 1.6, h1 * h1);
+
+	vec2 slope = vec2(land(at - vec2(2, 0)) - land(at + vec2(2, 0)), land(at - vec2(0, 2)) - land(at + vec2(0, 2)));
 
 	// Густота 0..1
-	float grow = mix(0.62, 1.0, patchy);
+	float grow = mix(0.85, 1.0, patchy);
 	float bald = smoothstep(0.56, 0.78, textureLod(noise, at.yx / 13.0 + 0.7, 0.0).g + (small.r - 0.5) * 0.4);
-	grow *= 1.0 - bald * mix(0.35, 0.5, trees);
+	grow *= 1.0 - bald * mix(0.12, 0.7, smoothstep(0.35, 0.7, m.r));
 	grow = mix(grow, 1.0, max(max(verge * 0.5, rim * 0.6), bank * 0.9));
 	float level = mid.r * 0.55 + big.g * 0.45 + 0.10 * small.b; // лужа в кювете — как в land.gdshaderinc
 	float ditch = road + (mid.b * 0.6 + small.g * 0.4 - 0.5) * 3.0;
-	grow *= 1.0 - 0.95 * smoothstep(0.67, 0.71, level) * smoothstep(6.3, 7.0, ditch) * (1.0 - smoothstep(9.2, 10.2, ditch));
+	float steep = normalize(vec3(slope.x, 4.0, slope.y)).y; // на откосе вода не стоит
+	float pool = smoothstep(0.66, 0.78, level) * smoothstep(6.2, 7.6, ditch) * (1.0 - smoothstep(8.5, 10.5, ditch)) * smoothstep(0.985, 0.995, steep);
+	grow *= 1.0 - 0.95 * smoothstep(0.15, 0.3, pool);
+	high *= mix(1.0, 0.55, smoothstep(0.02, 0.15, pool)); // у воды низкая
 	grow *= smoothstep(-0.35, 0.05, ground);
-	grow *= smoothstep(5.0, 6.4, edge) * step(5.2, road);
+	grow *= smoothstep(4.5, 5.6, edge) * step(4.8, road);
 	grow *= yard(at) * smoothstep(0.0, 1.5, distance(at, clamp(at, lot.xy, lot.xy + lot.zw)));
 	vec2 along = sight.zw - sight.xy;
 	float open = distance(at, sight.xy + along * clamp(dot(at - sight.xy, along) / max(dot(along, along), 1.0), 0.0, 1.0));
 	open = smoothstep(2.0, 5.0, open);
 	high *= mix(0.4, 1.0, open);
-	bool crack = road > 3.6 && road < 5.2;
+	bool crack = road > 3.6 && road < 4.8;
 	if (crack) { // кустики в трещинах у кромки
 		grow = 0.035 * smoothstep(0.45, 0.7, small.g) * smoothstep(3.5, 4.6, road);
 		high = mix(0.08, 0.2, h1);
@@ -160,13 +165,12 @@ void main() {
 	while (lod + 1 < LODS && d >= from[lod + 1].x) {
 		lod++;
 	}
-	float weeds = max(verge * mix(1.0, 0.35, trees) * smoothstep(mix(0.3, 0.6, trees), 0.8, h2 * 0.5 + small.b * 0.5), smoothstep(0.62, 0.85, clump) * (1.0 - m.r)) * (crack ? 0.0 : 1.0);
+	float weeds = max(verge * mix(0.6, 0.3, trees) * smoothstep(mix(0.3, 0.6, trees), 0.8, h2 * 0.5 + small.b * 0.5), 0.45 * smoothstep(0.66, 0.88, clump) * (1.0 - m.r)) * (crack ? 0.0 : 1.0);
 	// Метёлки торчат и из низкой травы
 	float tall = mix(high, max(high, mix(0.25, 0.46, clump) * mix(0.6, 1.3, h2) * mix(1.0, 0.95, trees)) * 1.12, verge * open);
 	// Примятые клочья: каждый в свою сторону
 	float turned = (textureLod(noise, at / 17.0 + 0.2, 0.0).g + 0.35 * h2) * 12.0;
 	float lodged = (smoothstep(0.42, 0.75, textureLod(noise, at / 6.0 + 0.6, 0.0).b) * 1.8 + 0.2 + 0.4 * h1) * mix(1.0, 0.6, bank);
-	vec2 slope = vec2(land(at - vec2(2, 0)) - land(at + vec2(2, 0)), land(at - vec2(0, 2)) - land(at + vec2(0, 2)));
 
 	// Порядок — как в начале grass.gdshader
 	put(lod, vec4(at, ground + ribbon(road), it.z),

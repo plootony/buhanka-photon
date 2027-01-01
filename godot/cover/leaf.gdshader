@@ -48,7 +48,7 @@ void vertex() {
 		vec4 m = textureLod(mask_map, map_uv(at.xz), 0.0);
 		float road = m.g * 63.75;
 		at.y = land(at.xz);
-		float some = 0.10 + 0.9 * smoothstep(0.2, 0.6, m.r + (textureLod(noise, at.xz / 9.0, 0.0).g - 0.5) * 0.6);
+		float some = 0.06 + 0.94 * smoothstep(0.2, 0.6, m.r + (textureLod(noise, at.xz / 9.0, 0.0).g - 0.5) * 0.6);
 		show *= step(r.x, some) * smoothstep(5.3, 5.9, road) * step(-0.05, at.y) * step(0.5, yard(at.xz));
 	}
 	// Клетка атласа, размер 4–9 см, изгиб

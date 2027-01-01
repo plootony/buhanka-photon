@@ -24,6 +24,8 @@ var nickname := "Игрок"
 var offline := false            # локальный тест: один игрок, к серверам не обращаемся
 var local_player: Node = null  # свой персонаж, его выставляет player.gd
 
+var rounds := ItemRounds.new()  # общий обход предметов и бочек
+
 var _room_name := ""
 var _status := 0 ## Fusion.STATUS_*, как сообщил сам Fusion
 var _online := false ## Подключаемся к комнате или уже в ней: сами просили
@@ -31,6 +33,7 @@ var _playing := false ## Уже в ней
 
 
 func _ready() -> void:
+	add_child(rounds)
 	Fusion.connected_to_photon.connect(_on_connected)
 	Fusion.room_joined.connect(_on_room_joined)
 	Fusion.connection_failed.connect(_on_connection_failed)

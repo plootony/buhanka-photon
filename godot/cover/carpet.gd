@@ -4,7 +4,7 @@ extends Node3D
 
 const TILE := 10.0
 const SIDE := 4 ## Через столько плиток узор повторяется
-const PER_SIDE := 34 ## Листьев на сторону плитки
+const PER_SIDE := 16 ## Листьев на сторону плитки
 const NEAR := 10.0 ## Дальше сетка попроще
 
 var _sets := {} ## Vector3i(i, j, 0 — вблизи, 1 — подальше) → MultiMesh

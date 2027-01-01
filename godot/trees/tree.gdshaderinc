@@ -1,5 +1,5 @@
 // Общее у деревьев: смена подробности точками, ветер, свет сквозь листву.
-// Пачка: INSTANCE_CUSTOM.r — тон листвы (рыжий..золотой), g — фаза, b — яркость, a — порода / 32 (у дальних картинок).
+// Пачка: INSTANCE_CUSTOM.r — тон листвы (рыжий..тёмно-зелёный), g — фаза, b — яркость, a — порода / 32 (у дальних картинок).
 global uniform vec3 wind; // xz — куда, y — сила
 global uniform float wetness;
 
@@ -27,13 +27,24 @@ float stage(float far) {
 // Старая и новая модель делят точки между собой: без просветов и без щелчка
 bool hidden(float d) { return shown < 1.0 ? d >= shown : d < shown - 1.0; }
 
-// Тон кроны: broad — листва, иначе хвоя; r — от рыжего к золотому
-vec3 hue(bool broad, float r) {
-	return broad ? mix(vec3(0.98, 0.83, 0.74), vec3(0.93, 1.06, 0.80), r) : mix(vec3(0.86, 0.95, 1.0), vec3(1.1, 1.04, 0.86), r);
+// Цвет листвы, картинка листа серая. kind — порода, r — тон дерева, branch — тон ветки 0..1.
+// Доли в лесу (по forest.bin): r < 0,28 — рыжие и золотые, 15 %; до 0,42 — желтеющие, 20 %; дальше зелёные
+vec3 hue(float kind, float r, float branch) {
+	if (kind > 9.5) return mix(vec3(0.76, 0.98, 0.78), vec3(0.96, 1.05, 0.72), r); // хвоя
+	if (kind > 6.5) r = mix(r, 1.0, 0.35); // молодняк зелёный
+	float x = r + (branch - 0.5) * 0.12;
+	float strand = mix(0.13, 0.03, smoothstep(0.42, 0.70, r)); // в зелёной кроне отдельные жёлтые пряди
+	x = mix(x, min(x, 0.30), smoothstep(strand, strand * 0.4, branch));
+	vec3 c = mix(vec3(0.30, 0.135, 0.050), vec3(0.36, 0.215, 0.065), smoothstep(0.02, 0.18, x)); // рыжий, оранжевый
+	c = mix(c, vec3(0.335, 0.255, 0.075), smoothstep(0.14, 0.25, x)); // золотой
+	c = mix(c, vec3(0.200, 0.230, 0.072), smoothstep(0.25, 0.32, x)); // желтеющий
+	c = mix(c, vec3(0.125, 0.180, 0.060), smoothstep(0.32, 0.41, x)); // оливковый
+	c = mix(c, vec3(0.070, 0.130, 0.050), smoothstep(0.41, 0.72, x)); // тёмно-зелёный
+	return c * (kind < 3.5 ? vec3(1.15, 1.12, 1.05) : vec3(1.0)) * mix(0.84, 1.16, branch); // берёза светлее
 }
 
 // Без кислоты на прямом солнце
-vec3 calm(bool broad, vec3 c) { return mix(vec3(dot(c, vec3(0.3, 0.6, 0.1))), c, broad ? 0.86 : 0.68); }
+vec3 calm(bool broad, vec3 c) { return mix(vec3(dot(c, vec3(0.3, 0.6, 0.1))), c, broad ? 0.80 : 0.68); }
 
 // Нормаль с рельефом из карты rg; касательные — из производных, в сетках их нет
 vec3 bumped(vec3 n, vec2 rg, float strength, vec3 at, vec2 uv) {

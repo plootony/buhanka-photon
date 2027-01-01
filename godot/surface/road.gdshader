@@ -158,11 +158,11 @@ void fragment() {
 	vec3 normal = normalize(n0 + r0 * bump.x - f0 * bump.y);
 	float matte = 0.0;
 	if (dirt > 0.01) {
-		float own = smoothstep(4.2, 5.8, abs(u) + (ragged - 0.5) * 2.2); // дальше — обычная земля
+		float own = smoothstep(3.9, 5.0, abs(u) + (ragged - 0.5) * 1.8); // дальше — обычная земля
 		Soil g = soil(at.xz, dist, 1.0 - own);
 		dirt = clamp(dirt * 1.25 - a.a * 0.25 * (1.0 - step(0.99, dirt)), 0.0, 1.0);
 		// Утоптанная земля с песком: почти ровная и матовая, пятна тона, редкие камешки. На перевале — серо-бурый накат
-		float loose = (1.0 - smoothstep(5.6, 6.8, abs(u) + (ragged - 0.5) * 1.5));
+		float loose = (1.0 - smoothstep(4.4, 5.6, abs(u) + (ragged - 0.5) * 1.5));
 		float heap = texture(noise, uv / 5.0).b;
 		vec4 grit = stones(uv, 0.05 * loose * (1.0 - away));
 		g.color *= mix(1.0, mix(0.74, 1.14, heap * 0.35 + small.g * 0.3 + mid.b * 0.35), loose);
@@ -194,7 +194,7 @@ void fragment() {
 
 #if CURRENT_RENDERER != RENDERER_COMPATIBILITY // листья на дороге — подробность ultra
 	if (dist < 45.0) {
-		float heap = smoothstep(0.30, 0.85, mid.a * 0.5 + big.g * 0.5) * (0.03 + 0.24 * smoothstep(2.4, 4.2, abs(u))) * (1.0 - 0.7 * pass) * (1.0 - smoothstep(4.8, 5.8, abs(u)));
+		float heap = smoothstep(0.30, 0.85, mid.a * 0.5 + big.g * 0.5) * (0.004 + 0.10 * smoothstep(2.8, 4.0, abs(u))) * (1.0 - 0.7 * pass) * (1.0 - smoothstep(4.8, 5.8, abs(u)));
 		vec4 leaf = leaves(uv, heap * (1.0 - smoothstep(25.0, 45.0, dist)), fw.x + fw.y * 0.25);
 		color = mix(color, leaf.rgb, leaf.a);
 		rough = mix(rough, 0.6, leaf.a);

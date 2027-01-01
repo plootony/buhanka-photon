@@ -177,6 +177,8 @@ var _hood_amount := 0.0
 var _visor_amount: Array[float] = [0.0, 0.0]
 var _belt_travel := 0.0
 var _belt_material := ShaderMaterial.new()
+var _uses_for := [] ## Для чего расставлены зоны действий
+var _door_shown: Array[float] = [-1.0, -1.0, -1.0, -1.0, -1.0] ## Как двери сейчас повёрнуты: стоячую не трогаем
 var _door_base: Array[Transform3D] = []
 var _claim_timer := 0.0
 var _was_driving := false
@@ -230,6 +232,7 @@ func _ready() -> void:
 	_find_look_meshes()
 	_apply_parts()
 	_show_looks()
+	Gfx.warm(self, [$Chassis, doors, units, hood])
 	sync.authority_requested.connect(_on_authority_requested)
 	sync.authority_response.connect(_on_authority_response)
 	sync.authority_changed.connect(_on_authority_changed)
@@ -292,6 +295,13 @@ func respawn() -> void:
 		t = t.rotated_local(Vector3.UP, PI)
 	place(_free_spot(t.translated_local(Vector3(RoadPilot.LANE, 1.2, 0.0))))
 	_sunk = 0.0
+
+
+## Лежащие предметы — строки списка без тел: здесь они нужны настоящие, иначе машину поставит прямо на них.
+func _free_spot(t: Transform3D) -> Transform3D:
+	if ItemTable.live:
+		ItemTable.live.crowd(t.origin, 16.0)
+	return super(t)
 
 
 ## Люди и груз утяжеляют машину. Состав у всех одинаковый, поэтому по сети ничего не шлём.
@@ -1219,9 +1229,14 @@ func _apply_parts() -> void:
 ## видно лучу, только когда в руках подходящая деталь: иначе оно заслоняло бы соседей.
 ## Диск сцепления закрыт двигателем и не мешает ставить его на место.
 func _update_unit_uses() -> void:
+	var me := Net.local_player
+	var part_held: int = me.net_held.net_part if me and is_instance_valid(me.net_held) and me.net_held is CarPart else -1
+	var now := [net_parts, is_hood_open(), net_seats.hash(), Net.local_id(), net_vid, me, me.net_vehicle_id if me else 0, part_held]
+	if now == _uses_for:
+		return
+	_uses_for = now
 	# У поднятой крышки зона уходит за неё и к верхнему краю, чтобы не заслонять мотор.
 	hood_use.position = Vector3(0, 0.1, 0.55) if is_hood_open() else Vector3(0, -0.02, 0.38)
-	var me := Net.local_player
 	var cover := has_part(Part.COVER) or (me != null and _held_fits(me, Part.COVER))
 	hood_use.collision_layer = Net.LAYER_INTERACT if cover else 0
 	# Своё сиденье не должно перехватывать взгляд, когда с него тянутся к мотору.
@@ -1240,7 +1255,7 @@ func _update_unit_uses() -> void:
 
 ## Без колеса машина ложится на барабан (uaz_body.gd).
 func has_wheel(i: int) -> bool:
-	return has_part(Part.WHEEL_FL + i)
+	return net_parts >> (Part.WHEEL_FL + i) & 1 != 0
 
 
 # ---------------------------------------------------------------- Износ
@@ -1309,8 +1324,8 @@ func tire_byte(i: int) -> int:
 	return (net_tires >> (i * 8)) & 255
 
 
-func tire_state(i: int) -> int:
-	return tire_byte(i) & 3 if has_wheel(i) else Tire.NONE
+func tire_state(i: int) -> int: # за шаг физики спрашивают десятки раз, поэтому без вложенных вызовов
+	return net_tires >> (i * 8) & 3 if net_parts >> (Part.WHEEL_FL + i) & 1 else Tire.NONE
 
 
 func _set_tire(i: int, byte: int) -> void:
@@ -1914,6 +1929,9 @@ func _animate(delta: float) -> void:
 	for i in mini(doors.get_child_count(), DOOR_COUNT):
 		var target := 1.0 if is_door_open(i) else 0.0
 		_door_amount[i] = move_toward(_door_amount[i], target, delta * 2.5)
+		if _door_amount[i] == _door_shown[i]:
+			continue
+		_door_shown[i] = _door_amount[i]
 		var hinge := doors.get_child(i) as Node3D
 		var angle := deg_to_rad(float(hinge.get_meta(&"open_angle_deg", 80.0)))
 		var slide: Vector3 = hinge.get_meta(&"slide", Vector3.ZERO)

@@ -8,9 +8,10 @@ extends Node
 ## beam=0|1|2|3 огни: нет, фары, дальний, габариты; turn=left|right|both; stop=1 тормозит; dome=1 свет в салоне;
 ## pitch, yaw — взгляд игрока от носа машины, °; steer=-1..1 руль на стоящей машине; seat=0..3 где сидит; gear=-1 задний ход, стоя; map=polygon — стоя на полигоне, places не нужны; doors=биты net_doors; fov=55; frames=12 — ещё столько кадров подряд; name=имя файла;
 ## to=3,4,5,0 — после снимка плавно идти к этим временам (clear — ясный день), кадр каждые 0,25 с; panel=1 — с открытой панелью F1; preset="Как на кадрах" — набор цветокора;
+## tires=0,2 — спустить эти колёса;
 ## set=shadows:0,water:1 — ручки настроек (autoload/prefs.gd: TABLE).
 
-var opt := {places = "", s = "", time = "", clear = "0", kmh = "50", ride = "2.5", view = "chase", look = "", beam = "1", turn = "", stop = "", dome = "", pitch = "", yaw = "", steer = "0", seat = "0", gear = "", map = "road", doors = "", fov = "55", frames = "0", to = "", panel = "", preset = "", name = "", set = ""}
+var opt := {places = "", s = "", time = "", clear = "0", kmh = "50", ride = "2.5", view = "chase", look = "", beam = "1", turn = "", stop = "", dome = "", pitch = "", yaw = "", steer = "0", tires = "", seat = "0", gear = "", map = "road", doors = "", fov = "55", frames = "0", to = "", panel = "", preset = "", name = "", set = ""}
 var bus: Bukhanka
 var pilot := RoadPilot.new()
 var riding := false
@@ -53,6 +54,8 @@ func _ready() -> void:
 	bus.net_doors = int(opt.doors)
 	bus.engine_on = true
 	bus.handbrake = 0.0
+	for it in (opt.tires as String).split(",", false):
+		bus._set_tire(int(it), UazBody.Tire.FLAT)
 	if opt.look != "":
 		var l: PackedStringArray = opt.look.split(",")
 		for i in bus.net_looks.size():

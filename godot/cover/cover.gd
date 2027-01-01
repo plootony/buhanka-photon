@@ -1,21 +1,29 @@
 extends Node3D
-## Напочвенный покров: трава и листья ковром вокруг камеры; кусты, камыш, камни и листья на дороге — на своих местах.
+## Напочвенный покров: трава и листья ковром вокруг камеры; кусты, камыш, камни и листья на дороге — на своих местах. Цветы — flora.gd.
 
 const M := "res://cover/models/"
 ## Ручка «Трава и листья»: thick — густота травы вблизи, full — докуда она такая, reach — докуда растёт, leaves — докуда лежат листья, м;
-## bushes — во сколько раз ближе пропадают кусты, камыш и камни
+## bushes, flowers — во сколько раз ближе пропадают кусты, камыш и камни; цветы
 const GROWTH: Array[Dictionary] = [
-	{thick = 0.5, full = 12.0, reach = 110.0, leaves = 20.0, bushes = 0.45},
-	{thick = 1.0, full = 20.0, reach = 190.0, leaves = 34.0, bushes = 1.0},
-	{thick = 1.0, full = 32.0, reach = 260.0, leaves = 50.0, bushes = 1.0},
+	{thick = 0.5, full = 12.0, reach = 90.0, leaves = 20.0, bushes = 0.45, flowers = 0.75},
+	{thick = 1.0, full = 20.0, reach = 140.0, leaves = 34.0, bushes = 1.0, flowers = 1.0},
+	{thick = 1.0, full = 32.0, reach = 170.0, leaves = 50.0, bushes = 1.0, flowers = 1.0},
 ]
+## Четыре зелёных, желтеющий и бурый; шиповник, ива, орешник, можжевельник (build/build_flora.gd)
+const LEAF: Array[Array] = [["5c6a38", "39451f"], ["47582e", "2b381c"], ["867a3a", "545526"], ["6e4a2c", "46301e"], ["646c3a", "404822"], ["505f32", "323f1f"],
+		["5a6a37", "3a4a22"], ["7a8460", "515d3a"], ["5c6a32", "3a4a24"], ["56633a", "2c3a20"]]
+const BERRY: Array[String] = ["7c1f14", "7c1f14", "8a2a1a", "39405a"]
+enum { ROSE = 6, WILLOW, HAZEL, JUNIPER }
 enum { REED_A, REED_B, SEDGE_A, SEDGE_B }
 
 var _grass: Meadow
 var _litter: Carpet
 var _scatters: Array[Scatter] = []
+var _flora: Flora
+var _bushes: Picker ## Только в ultra; field в _plant_bushes() тогда бросает за них тени
 var _noise := FastNoiseLite.new()
 var _rng := RandomNumberGenerator.new()
+var _own := RandomNumberGenerator.new() ## Для новых кустов: прежние места от них не сдвигаются
 var _gust: GPUParticles3D ## Листья, сорванные машиной
 var _air: GPUParticles3D ## Редкие листья на ветру
 
@@ -28,6 +36,7 @@ func _ready() -> void:
 	_noise.seed = 3
 	_noise.frequency = 0.03
 	_rng.seed = 77
+	_own.seed = 78
 	_plant_bushes()
 	_plant_shore()
 	_drop_debris()
@@ -43,6 +52,8 @@ func _ready() -> void:
 			map_rect = Vector4(r.position.x, r.position.y, r.size.x, r.size.y), town_rect = Town.RECT,
 			lot_rect = Vector4(Land.LOT.position.x, Land.LOT.position.y, Land.LOT.size.x, Land.LOT.size.y)}), load(M + "leaf_0.res"), load(M + "leaf_1.res"))
 	add_child(_litter)
+	_flora = Flora.new(_material("flora"))
+	add_child(_flora)
 	_tune(&"grass")
 	Prefs.changed.connect(_tune)
 	_drop_leaves()
@@ -56,13 +67,18 @@ func _tune(key: StringName) -> void:
 		var g := GROWTH[Prefs.value(key)]
 		_grass.grow(g.thick, g.full, g.reach)
 		_litter.spread(g.leaves)
+		_flora.spread(g.flowers)
 		for s in _scatters:
 			_thin(s)
 
 
 func _thin(s: Scatter) -> void:
-	if s.reach > 100.0: # листья на дороге видны только рядом, их не трогаем
-		s.share = GROWTH[Prefs.value(&"grass")].bushes
+	var share: float = GROWTH[Prefs.value(&"grass")].bushes
+	if s.shade:
+		for k in LEAF.size():
+			_bushes.show_range(k, Vector4(0.0, 14.6, 49.1, 109.1), Vector4(14.6, 49.1, 109.1, 420.0 * share)) # рубежи — plant.gdshader
+	if s.shade or s.reach > 100.0: # листья на дороге видны только рядом, их не трогаем
+		s.share = share
 		s.refresh()
 
 
@@ -108,8 +124,8 @@ func _stand(x: float, z: float, size: float, sink := 0.0) -> Transform3D:
 
 
 func _plant_bushes() -> void:
-	var field := _scatter(25.0, 420.0, 36.0, Mirror.HIDDEN)
-	# Крупные рыжие у перевала справа, как на кадре 47
+	var field := _scatter(8.0 if Gfx.ultra else 25.0, 420.0, 50.0, Mirror.HIDDEN) # у теней ячейка мельче: подробность у неё одна на всех
+	# Крупные у перевала справа, как на кадре 47
 	for p: Vector4 in [Vector4(2012, 8.8, 5, 0.85), Vector4(2013.6, 9.6, 5, 1.45), Vector4(2015.5, 11.0, 2, 1.0), Vector4(2016.5, 12.4, 5, 1.35), Vector4(2014, 12.2, 5, 1.4), Vector4(2018.5, 14.2, 0, 1.4), Vector4(2009.5, 8.8, 4, 1.3), Vector4(2011, 10.8, 5, 1.2)]:
 		field.put(int(p.z), _spot(p.x, p.y, p.w, 0.05))
 	# За отбойником: низкие кустики в траве
@@ -130,7 +146,8 @@ func _plant_bushes() -> void:
 				continue
 			var shore := Land.shore_distance(p.x, p.z)
 			var kind := _pick([4, 4, 4, 3]) if shore < 7.0 else _pick([1, 1, 1, 0, 0, 4, 4, 2, 3])
-			field.put(kind, _stand(p.x, p.z, _rng.randf_range(0.7, 1.15) * (0.6 if absf(x) < 7.4 else 1.0), 0.05))
+			var place := _stand(p.x, p.z, _rng.randf_range(0.7, 1.15) * (0.6 if absf(x) < 7.4 else 1.0), 0.05)
+			field.put(_instead(kind, p, absf(x) < 7.8 or side > 0.0 and s > 1060.0 and s < 1290.0), place) # вид на озеро высокими не закрывать
 		s += 1.3
 	# За кюветом у опушки: почти сплошные заросли по грудь
 	s = 6.0
@@ -147,7 +164,7 @@ func _plant_bushes() -> void:
 			for i in 2:
 				var p := at * Vector3(side * (10.6 + 1.7 * _noise.get_noise_2d(s, side * 40.0) + _rng.randfn(0.0, 1.0)), 0, _rng.randf_range(-0.6, 0.6))
 				if _rng.randf() < full * 0.55 and Land.height(p.x, p.z) > 0.4 and Land.road_distance(p.x, p.z) > 7.6:
-					field.put(_pick([1, 1, 1, 0, 4]), _stand(p.x, p.z, _rng.randf_range(0.7, 1.05), 0.06))
+					field.put(_instead(_pick([1, 1, 1, 0, 4]), p), _stand(p.x, p.z, _rng.randf_range(0.7, 1.05), 0.06))
 		s += 1.2
 	# Опушки, лес и поле
 	for i in 16000:
@@ -158,13 +175,42 @@ func _plant_bushes() -> void:
 		var thick := smoothstep(0.1, 0.4, _noise.get_noise_2d(p.x, p.z))
 		if _rng.randf() > edge * 0.35 + 0.10 * smoothstep(0.5, 0.8, w) + 0.30 * thick * (1.0 - w) + 0.01 or Land.height(p.x, p.z) < 0.4 or Land.road_distance(p.x, p.z) < 12.0:
 			continue
-		field.put(_pick([1, 1, 0, 2, 2, 3, 4]), _stand(p.x, p.z, _rng.randf_range(0.75, 1.35), 0.06))
-	var leaf := [["7a5a30", "523a20"], ["6a4226", "44291a"], ["82683a", "564422"], ["66492c", "46321e"], ["6e5830", "463a20"], ["684a2c", "46301e"]]
+		field.put(_instead(_pick([1, 1, 0, 2, 2, 3, 4]), p), _stand(p.x, p.z, _rng.randf_range(0.75, 1.35), 0.06))
 	var kinds := []
-	for k in 6:
-		var look := {leaf_a = Color(leaf[k][0]), leaf_b = Color(leaf[k][1]), thin = Vector4(1.0, 0.28, 0.075, 0.025)}
-		kinds.append([_levels("bush_%d" % k, 4), _material("plant", look), _material("plant", look.merged({least = 15.0}))])
+	if Gfx.ultra:
+		_bushes = Picker.new()
+		_bushes.layers = Mirror.HIDDEN
+		add_child(_bushes)
+	for k in LEAF.size():
+		var look := {leaf_a = Color(LEAF[k][0]), leaf_b = Color(LEAF[k][1]), thin = Vector4(1.0, 0.28, 0.075, 0.025)}
+		if k >= ROSE:
+			look.plume = Color(BERRY[k - ROSE])
+		var meshes := _levels("bush_%d" % k, 4)
+		kinds.append([meshes, _material("plant", look)])
+		if Gfx.ultra:
+			var box := meshes[0].get_aabb()
+			_bushes.kind(meshes, Vector2(maxf(-minf(box.position.x, box.position.z), maxf(box.end.x, box.end.z)), box.end.y), kinds[k][1])
+			_bushes.add(k, field.rows(k))
+			kinds[k] = [meshes.slice(1, 3), _material("plant", look.merged({least = 15.0})), _material("plant", look.merged({least = 50.0}))]
+	if Gfx.ultra:
+		field.shade = true
+		field.reach = 50.0
+		_thin(field)
 	field.build(kinds)
+
+
+## Куст другого вида на том же месте: ива у воды, орешник в лесу и на опушке, шиповник и можжевельник на открытом, по пятнам.
+func _instead(kind: int, p: Vector3, low := false) -> int:
+	var luck := _own.randf()
+	var patch := _noise.get_noise_2d(p.x * 1.4 + 500.0, p.z * 1.4)
+	var w := Land.wood(p.x, p.z)
+	if Land.shore_distance(p.x, p.z) < 14.0 and not low:
+		return WILLOW if luck < 0.5 else kind
+	if w > 0.22 and not low:
+		return HAZEL if luck < (0.4 if patch > 0.0 else 0.1) else JUNIPER if luck > 0.96 else kind
+	if patch > 0.08:
+		return ROSE if luck < 0.55 else kind
+	return JUNIPER if luck < (0.16 if patch < -0.15 else 0.03) and not low else ROSE if luck > 0.95 else kind
 
 
 func _pick(from: Array) -> int:
@@ -200,8 +246,8 @@ func _plant_shore() -> void:
 				stones.put(_rng.randi() % 13, _rock(q, 0.07 + 0.32 * pow(_rng.randf(), 2.5)))
 		s += 0.8
 	var kinds := []
-	var straw := {leaf_a = Color("8a7046"), leaf_b = Color("5c4629"), plume = Color("7a6450"), bend = 0.45}
-	var sedge := {leaf_a = Color("7d6234"), leaf_b = Color("493a1c"), bend = 0.4}
+	var straw := {leaf_a = Color("84804a"), leaf_b = Color("4e5429"), plume = Color("7a6450"), bend = 0.45}
+	var sedge := {leaf_a = Color("707538"), leaf_b = Color("3c461d"), bend = 0.4}
 	for k in 4:
 		kinds.append([_levels(("reed_%d" if k < 2 else "sedge_%d") % (k % 2)), _material("plant", (straw if k < 2 else sedge).merged({ranked = true}))])
 	reeds.build(kinds)
@@ -257,6 +303,7 @@ func _debris(kind: String, count: int, tint: Color) -> Array:
 ## Листья на асфальте и обочине: гуще у кромки и под деревьями, реже в колеях.
 func _drop_leaves() -> void:
 	var road := _scatter(20.0, 48.0, 0.0, Mirror.HIDDEN)
+	road.split = false
 	var s := 1.0
 	while s < Land.road_length - 2.0:
 		var at := Land.road_at(s)
@@ -264,10 +311,10 @@ func _drop_leaves() -> void:
 		var b := at * Vector3(14, 0, 0)
 		var trees := maxf(Land.wood(a.x, a.z), Land.wood(b.x, b.z))
 		var drift := 0.4 + 1.2 * smoothstep(-0.2, 0.4, _noise.get_noise_2d(s * 2.0, 50.0))
-		for i in roundi((3.0 + 13.0 * trees) * drift):
+		for i in roundi((1.0 + 4.0 * trees) * drift):
 			var x := _rng.randf_range(-5.6, 5.6)
 			var away := absf(x)
-			var stay := lerpf(0.16, 1.0, smoothstep(2.9, 4.0, away))
+			var stay := lerpf(0.06, 1.0, smoothstep(2.9, 4.0, away))
 			if absf(absf(away - 1.75) - 0.75) < 0.25:
 				stay *= 0.4
 			if _rng.randf() > stay:

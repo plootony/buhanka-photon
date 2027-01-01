@@ -3,11 +3,10 @@ extends Node3D
 ## Три подробности и дальняя картинка; какую показать, решают шейдеры по расстоянию до камеры, смена — точками.
 
 const DATA := "res://trees/data/"
-const STEPS: Array[float] = [46.0, 90.0, 180.0] ## Где кончаются подробные, средние и простые модели, м
-const BLEND := 0.06 ## Ширина смены, доля расстояния
+const STEPS: Array[float] = [60.0, 110.0, 180.0] ## Где кончаются подробные, средние и простые модели, м; дальше картинки
+const BLEND := 0.2 ## Ширина смены, доля расстояния. Узкую на ходу видно: дерево меняется рывком
 const CELLS: Array[float] = [24.0, 48.0, 96.0, 48.0] ## Участок пачки: ближним мелкий, чтобы не гонять лишние вершины; последний — тень
-const REACH: Array[float] = [0.6, 1.0, 1.5] ## Ручка «Подробность леса»: во сколько раз дальше эти рубежи
-const SHADOW: Array[float] = [50.0, 85.0, 130.0] ## Дальше деревья теней не бросают; по ручке «Тени»
+const REACH: Array[float] = [1.0, 1.25, 1.5] ## Ручка «Подробность леса»: во сколько раз дальше эти рубежи
 const ROW := 16 ## Чисел на дерево в расстановке
 const TRUNK_HEIGHT := 5.0
 
@@ -20,6 +19,7 @@ var _meshes: Array[Dictionary] = [] ## порода → {подробность:
 var _quad := QuadMesh.new()
 var _mats := {} ## подробность → материалы; 3 — дальняя картинка
 var _nodes: Array[Array] = [] ## [пачка, подробность, радиус с запасом]
+var _picker: Picker ## В ultra модели отбирает видеокарта, пачками по участкам остаются тени
 
 
 func _ready() -> void:
@@ -44,28 +44,74 @@ func _make_meshes() -> void:
 		sets[lod] = pair
 		if lod < 3: # тени от рубежей не зависят
 			_mats[lod] = pair
-	var sides := PackedFloat32Array()
+	var far := ShaderMaterial.new()
+	far.shader = load("res://trees/far.gdshader")
+	var shade := ShaderMaterial.new()
+	shade.shader = load("res://trees/shade.gdshader")
+	var sizes := PackedVector2Array()
+	var crowns: Array = JSON.parse_string(FileAccess.get_file_as_string(DATA + "crowns.json"))
 	for row: Dictionary in info:
 		kinds.append(row.name)
-		sides.append(maxf(row.height + 0.8, row.reach * 2.0 + 0.4)) # как frame() в build/assemble.gd
+		sizes.append(Vector2(maxf(row.height + 0.8, row.reach * 2.0 + 0.4), row.reach)) # сторона — как frame() в build/assemble.gd
 		var list := {}
 		for lod: int in _lods:
 			var mesh: Mesh = (load("%s%s_%d.res" % [DATA, row.name, mini(lod, 2)]) as Mesh)
 			if lod == 3:
-				mesh = mesh.duplicate()
+				list[lod] = _shade(mesh, _crown(crowns[kinds.size() - 1]), sets[lod][0], shade)
+				continue
 			mesh.surface_set_material(0, sets[lod][0])
-			# мягкий край дороже, он только у берёз: их плети тоньше точки
+			# мягкий край только у берёз: их плети тоньше точки. У густых крон он на ходу размазывает листья в штрихи:
+			# прозрачное не пишет глубину, и TAA сдвигает его вместе с фоном
 			mesh.surface_set_material(1, sets[lod][2 if lod < 2 and row.name.begins_with("birch") else 1])
 			list[lod] = mesh
 		_meshes.append(list)
-	var far := ShaderMaterial.new()
-	far.shader = load("res://trees/far.gdshader")
 	far.set_shader_parameter(&"color_map", load(DATA + "far_color.res"))
 	far.set_shader_parameter(&"bump_map", load(DATA + "far_bump.res"))
-	far.set_shader_parameter(&"side", sides)
+	far.set_shader_parameter(&"size", sizes)
+	if Gfx.ultra:
+		shade.set_shader_parameter(&"leaf_map", load(DATA + "far_shade.res"))
+		shade.set_shader_parameter(&"size", sizes)
+		_picker = Picker.new()
+		_picker.level = true
+		_picker.layers = Mirror.DETAIL
+		add_child(_picker)
+		for i in info.size():
+			_picker.kind([_meshes[i][0], _meshes[i][1], _meshes[i][2]], Vector2(info[i].reach, info[i].height))
 	_mats[3] = [far]
 	_quad.material = far
 	_tune()
+
+
+## Что бросает тень: ствол и сучья простой модели, крона — одной картинкой.
+func _shade(model: Mesh, card: Array, bark: Material, crown: Material) -> Mesh:
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, model.surface_get_arrays(0))
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, card)
+	mesh.surface_set_material(0, bark)
+	mesh.surface_set_material(1, crown)
+	mesh.custom_aabb = (model as ArrayMesh).custom_aabb
+	return mesh
+
+
+## Картинка кроны без пустых клеток: в подробной карте теней она огромная, и пустое стоило половину. rows — build/assemble.gd: crowns.
+func _crown(rows: Array) -> Array:
+	var n := rows.size()
+	var verts := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var index := PackedInt32Array()
+	for y in n + 1:
+		for x in n + 1:
+			uv.append(Vector2(x, y) / n)
+			verts.append(Vector3(x, n - y, 0.0) / n)
+			if x < n and y < n and int(rows[y]) >> x & 1:
+				var v := y * (n + 1) + x
+				index.append_array([v, v + 1, v + n + 1, v + 1, v + n + 2, v + n + 1])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_INDEX] = index
+	return arrays
 
 
 func _show(lod: int) -> Vector4:
@@ -85,10 +131,13 @@ func _tune() -> void:
 			m.set_shader_parameter(&"show", _show(lod))
 	for n in _nodes:
 		_range(n[0], n[1], n[2])
+	if _picker:
+		for i in info.size():
+			_picker.show_range(i, Vector4(0.0, _show(1).x, _show(2).x, 0.0), Vector4(_show(0).w, _show(1).w, _show(2).w, 0.0))
 
 
 func _range(node: MultiMeshInstance3D, lod: int, radius: float) -> void:
-	node.visibility_range_end = (SHADOW[Prefs.value(&"shadows")] if lod == 3 else _step(lod)) + radius
+	node.visibility_range_end = (Gfx.shadows().far if lod == 3 else _step(lod)) + radius
 	node.visibility_range_begin = maxf(_step(lod - 1) * (1.0 - BLEND) - radius, 0.0) if lod > _lods[0] and lod < 3 else 0.0
 
 
@@ -101,7 +150,12 @@ func _batch(mesh: Mesh, data: PackedFloat32Array) -> MultiMeshInstance3D:
 
 ## Модели пачками: rows — порода и участок 24 м → строки деревьев. У каждой подробности свой размер участка.
 func _models(rows: Dictionary) -> void:
+	if _picker:
+		for key: Vector3i in rows:
+			_picker.add(key.x, rows[key])
 	for lod: int in _lods:
+		if _picker and lod < 3:
+			continue
 		var by := {}
 		for key: Vector3i in rows:
 			var step := int(CELLS[lod] / CELLS[0])
@@ -198,7 +252,7 @@ func plant(list: Array, solid := true) -> void:
 		var o := t.origin
 		var seed := fposmod(sin(o.x * 12.9898 + o.z * 78.233) * 43758.5, 1.0)
 		var row := PackedFloat32Array([b.x.x, b.y.x, b.z.x, o.x, b.x.y, b.y.y, b.z.y, o.y, b.x.z, b.y.z, b.z.z, o.z,
-				seed, fposmod(seed * 7.7, 1.0), 0.85 + 0.3 * fposmod(seed * 13.3, 1.0), k / 32.0])
+				0.16 + 0.74 * seed, fposmod(seed * 7.7, 1.0), 0.85 + 0.3 * fposmod(seed * 13.3, 1.0), k / 32.0])
 		_add(by, k, row)
 		all.append_array(row)
 	_models(by)

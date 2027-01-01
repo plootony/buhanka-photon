@@ -5,8 +5,9 @@ const ROOT := 200.0 ## Крупнейшая плитка земли, м; к до
 const LEAF := 25.0
 const EDGE := 200.0 ## Дальше от дороги не уйти: там невидимые стены, а деревья уже только картинками, м
 const WALL := 20.0 ## Длина куска стены, м
-const GRID := 32 ## Клеток на сторону плитки любого размера
-const TEXTURES := {grass = "sod", litter = "dry_decay_leaves", moss = "forest_leaves_02", mud = "mud_forest", dirt = "stony_dirt_path", asphalt = "asphalt_02", patch = "worn_asphalt"}
+const GRID := 32 ## Клеток на сторону плитки
+const LEAF_GRID := 16 ## У самых мелких: клетка 1,6 м, а карта высот — через 2 м
+const TEXTURES := {grass = "sod", litter = "needles", moss = "forest_leaves_02", mud = "mud_forest", dirt = "stony_dirt_path", asphalt = "asphalt_02", patch = "worn_asphalt"}
 
 const MIRRORS: Array[float] = [0.0, 0.5, 1.0] ## Ручка «В лужах и озере»: какая доля подробности зеркал, ноль — одно небо
 var _ground := _material("ground")
@@ -138,8 +139,8 @@ func _build_ground() -> void:
 	var body := Ground.new()
 	body.collision_mask = 0
 	var n := 101
-	for j in int(r.size.y / 200.0):
-		for i in int(r.size.x / 200.0):
+	for j in ceili(r.size.y / 200.0): # карта на квадраты нацело не делится: неполный тоже нужен
+		for i in ceili(r.size.x / 200.0):
 			var from := Vector2i(i * 100, j * 100)
 			if _to_road(Rect2(r.position + Vector2(from) * 2.0, Vector2(200, 200))) > EDGE + WALL * 2.0:
 				continue
@@ -194,7 +195,7 @@ func _tile(at: Vector2, size: float) -> void:
 			_tile(at + Vector2(k % 2, k >> 1) * size * 0.5, size * 0.5)
 		return
 	if not size in _tiles:
-		_tiles[size] = _grid(size)
+		_tiles[size] = _grid(size, GRID if size > LEAF else LEAF_GRID)
 	var low := INF
 	var high := -INF
 	for b in 9:
@@ -220,16 +221,16 @@ func _to_road(r: Rect2) -> float:
 
 
 ## Ровная сетка с юбкой по краю (UV2.x — на сколько метров опустить).
-func _grid(size: float) -> ArrayMesh:
-	var n := GRID + 3
+func _grid(size: float, cells: int) -> ArrayMesh:
+	var n := cells + 3
 	var verts := PackedVector3Array()
 	var uv2 := PackedVector2Array()
 	var index := PackedInt32Array()
 	for j in n:
 		for i in n:
-			var a := clampi(i - 1, 0, GRID)
-			var b := clampi(j - 1, 0, GRID)
-			verts.append(Vector3(a, 0, b) * size / GRID)
+			var a := clampi(i - 1, 0, cells)
+			var b := clampi(j - 1, 0, cells)
+			verts.append(Vector3(a, 0, b) * size / cells)
 			uv2.append(Vector2(0.0 if a == i - 1 and b == j - 1 else 0.3 + size * 0.015, 0.0))
 			if i < n - 1 and j < n - 1:
 				var v := j * n + i

@@ -2,8 +2,8 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cgbc7ahrq88eu"
-path.bptc="res://.godot/imported/dry_decay_leaves_c.png-d4be3679f9503c270ee687de64747256.bptc.ctex"
+uid="uid://j23gk2g14c3"
+path.bptc="res://.godot/imported/needles_n.png-12babf102fdea1540c77588b1a7d8e00.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -11,8 +11,8 @@ metadata={
 
 [deps]
 
-source_file="res://surface/tex/dry_decay_leaves_c.png"
-dest_files=["res://.godot/imported/dry_decay_leaves_c.png-d4be3679f9503c270ee687de64747256.bptc.ctex"]
+source_file="res://surface/tex/needles_n.png"
+dest_files=["res://.godot/imported/needles_n.png-12babf102fdea1540c77588b1a7d8e00.bptc.ctex"]
 
 [params]
 

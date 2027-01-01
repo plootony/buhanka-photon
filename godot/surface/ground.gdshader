@@ -19,7 +19,7 @@ void vertex() {
 
 void fragment() {
 	if ((CAMERA_VISIBLE_LAYERS & 2u) == 0u) { // в зеркале — только тон
-		ALBEDO = mix(vec3(0.045, 0.034, 0.018), vec3(0.028, 0.016, 0.008), texture(mask_map, map_uv(at.xz)).r);
+		ALBEDO = mix(vec3(0.034, 0.040, 0.016), vec3(0.018, 0.021, 0.010), texture(mask_map, map_uv(at.xz)).r);
 		ROUGHNESS = 1.0;
 		SPECULAR = 0.0;
 	} else {

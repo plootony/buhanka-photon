@@ -16,6 +16,7 @@ const TURN_MAX := 1.05 ## Дальше руки не идут: обод скол
 const PALM_AT := 32.0 ## С какой стороны обода ладонь: 0 — снаружи, 90 — от водителя, °
 const TILT := Vector2(-16.0, 28.0) ## Наклон кисти вдоль обода, °
 const ELBOW := Vector3(0.27, 0.30, -0.12) ## Примерное место локтя: отсюда идёт кисть
+const STILL := 0.002 ## Меньшие повороты не видны, кости не пересчитываем, рад
 const FINGERS: Array[String] = ["Index", "Middle", "Ring", "Pinky"]
 const DRESSED := preload("res://player/model/mannequin.res") ## Тело в одежде, собирает player/build/dress.gd
 
@@ -34,6 +35,7 @@ var headless := false:  ## смотрим его глазами: голова и
 var _skin := ShaderMaterial.new()
 
 var _to_skel := Transform3D.IDENTITY
+var _posed := {pose = -1, headless = false, turns = Vector3.ZERO} ## Для чего посчитаны кости
 var _grips := {} ## Наклон кисти, ° -> посчитанный хват
 
 
@@ -51,8 +53,13 @@ func in_car(on: bool) -> void:
 
 
 func _process(_delta: float) -> void:
-	if is_visible_in_tree():
-		_solve()
+	if not is_visible_in_tree():
+		return
+	var turns := Vector3(look_yaw, look_pitch, wheel_angle if pose == Pose.DRIVE else 0.0)
+	if pose == _posed.pose and headless == _posed.headless and turns.distance_squared_to(_posed.turns) < STILL * STILL:
+		return
+	_posed = {pose = pose, headless = headless, turns = turns}
+	_solve()
 
 
 func _solve() -> void:

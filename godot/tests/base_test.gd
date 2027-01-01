@@ -39,6 +39,7 @@ var failed := 0
 
 
 func _ready() -> void:
+	ItemTable.returning = false # тесты держат ссылки на лежащие предметы
 	_test.call_deferred()
 
 

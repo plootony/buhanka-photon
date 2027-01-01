@@ -53,7 +53,7 @@ const FRAME := Transform3D(Basis(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0,
 @export_group("Повреждённые колёса")
 @export var rim_radius := 0.205 ## Голый диск, м
 @export var drum_radius := 0.14 ## Тормозной барабан, м
-@export var flat_height := 0.13 ## На сколько спущенная шина проседает, пока диск не ляжет на резину, м
+@export var flat_height := 0.10 ## На сколько спущенная шина проседает, пока диск не ляжет на резину, м
 @export var flat_stiffness := 14000.0 ## Её жёсткость до этого, Н/м
 @export var flat_grip := 0.6 ## Доля обычного сцепления
 @export var rim_grip := 0.42
@@ -574,6 +574,8 @@ func _solve_suspension(dt: float) -> Array:
 		var sum_r := 0.0
 		var tire_l := 0.0
 		var tire_r := 0.0
+		var flat_l := tire_state(l) == Tire.FLAT # в подшагах не меняется
+		var flat_r := tire_state(r) == Tire.FLAT
 		for s in SUBSTEPS:
 			var time := s * h
 			var mid := (travel[l] + travel[r]) * 0.5
@@ -584,8 +586,8 @@ func _solve_suspension(dt: float) -> Array:
 			var vd := (vr - vl) * 0.5 * lever
 			var fl := _spring_force(a, _static_load[l], k, mid - dif, vm - vd)
 			var fr := _spring_force(a, _static_load[r], k, mid + dif, vm + vd)
-			var nl := _tire_load(l, reach[l] + (ground_v[l] - body_v[l]) * time - travel[l], ground_v[l] - _hub_v[l])
-			var nr := _tire_load(r, reach[r] + (ground_v[r] - body_v[r]) * time - travel[r], ground_v[r] - _hub_v[r])
+			var nl := _tire_load(flat_l, reach[l] + (ground_v[l] - body_v[l]) * time - travel[l], ground_v[l] - _hub_v[l])
+			var nr := _tire_load(flat_r, reach[r] + (ground_v[r] - body_v[r]) * time - travel[r], ground_v[r] - _hub_v[r])
 			_hub_v[l] += (nl * cos_l + ext_l - fl * (1.0 + lever) * 0.5 - fr * (1.0 - lever) * 0.5) / unsprung_mass * h
 			_hub_v[r] += (nr * cos_r + ext_r - fr * (1.0 + lever) * 0.5 - fl * (1.0 - lever) * 0.5) / unsprung_mass * h
 			travel[l] = clampf(travel[l] + (_hub_v[l] - body_v[l]) * h, -droop - 0.05, bump + 0.05)
@@ -633,10 +635,10 @@ func _spring_force(a: int, preload_n: float, k: float, t: float, v: float) -> fl
 	return f
 
 
-func _tire_load(i: int, squash: float, rate: float) -> float:
+func _tire_load(flat: bool, squash: float, rate: float) -> float:
 	if squash <= 0.0:
 		return 0.0
-	if tire_state(i) == Tire.FLAT:
+	if flat:
 		# Без воздуха держат только боковины, потом диск ложится на резину
 		var hard := maxf(squash - flat_height, 0.0)
 		var soft := flat_stiffness * minf(squash, flat_height) + 500.0 * rate
@@ -921,6 +923,7 @@ func _solve_drive_and_tires(contacts: Array, dt: float) -> void:
 	var rpm_cap := lerpf(1200.0, max_rpm + 900.0, gas ** 1.1)
 	var clutch_from := 750.0 + 550.0 * gas  # с газом сцепление схватывает на более высоких оборотах
 	var inertias := PackedFloat64Array([_inertia(FL), _inertia(FR), _inertia(RL), _inertia(RR)])
+	var radii := PackedFloat64Array([_radius(FL), _radius(FR), _radius(RL), _radius(RR)])
 	# Податливость: на сколько импульс на мосту раскручивает его колёса (x — левое, y — правое) и редуктор
 	var give_f := _axle_give(inertias[FL], inertias[FR], four_wheel_drive)
 	var give_r := _axle_give(inertias[RL], inertias[RR], true)
@@ -939,10 +942,10 @@ func _solve_drive_and_tires(contacts: Array, dt: float) -> void:
 				_deflection[i] = Vector2.ZERO
 				slip[i] = 0.0
 				continue
-			var f := _tire_force(i, c, h)
+			var f := _tire_force(i, c, radii[i], h)
 			sum[i] += f
-			omega[i] -= f.x * _radius(i) / inertias[i] * h
-			_brake_wheel(i, c.rolling * c.load * _radius(i), inertias[i], h)
+			omega[i] -= f.x * radii[i] / inertias[i] * h
+			_brake_wheel(i, c.rolling * c.load * radii[i], inertias[i], h)
 
 		# Двигатель
 		var rpm := we * RAD_TO_RPM
@@ -993,7 +996,7 @@ func _solve_drive_and_tires(contacts: Array, dt: float) -> void:
 	_axle_side[1] = 0.0
 	for i in 4:
 		var c: Contact = contacts[i]
-		slip_speed[i] = 0.0 if c == null else omega[i] * _radius(i) - c.v_long
+		slip_speed[i] = 0.0 if c == null else omega[i] * radii[i] - c.v_long
 		if c != null:
 			var f: Vector2 = sum[i] / SUBSTEPS
 			var at := c.point - global_position
@@ -1005,8 +1008,8 @@ func _solve_drive_and_tires(contacts: Array, dt: float) -> void:
 
 ## Шина как щётка: пятно контакта растягивается, пока не сорвётся.
 ## Благодаря накоплению деформации машина честно стоит на склоне и не ползёт.
-func _tire_force(i: int, c: Contact, h: float) -> Vector2:
-	var surface_speed := omega[i] * _radius(i)
+func _tire_force(i: int, c: Contact, radius: float, h: float) -> Vector2:
+	var surface_speed := omega[i] * radius
 	var slide := Vector2(surface_speed - c.v_long, -c.v_lat)
 	var peak := Vector2(slip_peak_long, slip_peak_lat) * relaxation * c.soft
 	var d := _deflection[i]

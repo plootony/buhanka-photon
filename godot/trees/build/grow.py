@@ -1,6 +1,7 @@
 """Выращивает деревья: ветви трубками, листва карточками из tex.py, три подробности. Дальше собирает Godot (assemble.gd).
-  python3 -I trees/build/grow.py <куда сложить>
-Вершина: место, нормаль, UV, UV2 (слой текстуры, радиус ветки | -1 у листвы), COLOR (фаза ветра, гибкость, затенение, яркость)."""
+  python3 -I trees/build/grow.py <папка исходников>/mesh [birch broad …]
+Вершина: место, нормаль, UV, UV2 (слой текстуры, радиус ветки | -1 у листвы), COLOR (фаза ветра, гибкость, затенение, тон ветки).
+Числа для листвы берутся из своего ряда, чтобы ветви не зависели от густоты кроны: по стволам стоят столкновения и расстановка."""
 import json, os, sys
 import numpy as np
 
@@ -89,23 +90,28 @@ def trim(kind, tile, hang):
 TRIM = {}
 
 
+def depth(tr, at, centre):
+    """Насколько точка закрыта листвой снаружи и сверху, 0..1: комья крон светлые поверху, тёмные внутри и снизу."""
+    cards = [c for c in tr.cards if 0 in c[11]]; O = np.array([c[0] + c[1] * c[4] * 0.5 for c in cards]); area = np.array([c[3] * c[4] for c in cards]); size = np.sqrt(np.median(area))
+    def hidden(Q):
+        to = norm(norm(Q - centre(Q)) * 0.7 + UP * 0.8); out = np.zeros(len(Q))
+        for i in range(0, len(Q), 500):
+            d = O[None] - Q[i:i + 500, None]; far = np.linalg.norm(d, axis=2)
+            out[i:i + 500] = (area * np.clip((d * to[i:i + 500, None]).sum(2) / np.maximum(far, 0.05), 0, 1) ** 2 * np.exp(-far / (2.2 * size)) * np.clip(far / size * 2 - 0.4, 0, 1)).sum(1)
+        return out
+    return np.clip(hidden(at) / np.percentile(hidden(O), 88), 0, 1)
+
+
 def leaf_mesh(tr, lod, centre, ctr_k):
-    """centre(p) — откуда расходится крона в этой точке; ctr_k — насколько нормаль смотрит наружу."""
-    rng = np.random.default_rng(77)
+    """centre(p) — откуда расходится крона в этой точке; ctr_k — насколько нормаль смотрит наружу.
+    Простые модели берут карточки через равный шаг и растят их от середины: комья кроны остаются на местах."""
     keep, grow = tr.lods[lod]
     P, N, U, U2, C, I = [], [], [], [], [], []; base = 0; L = LAYER[tr.kind]
     cards = [c for c in tr.cards if lod in c[11]]
-    O = np.array([c[0] + c[1] * c[4] * 0.5 for c in cards])
-    out = O - centre(O); rad = np.linalg.norm(out, axis=1)
-    # затенение: насколько глубоко в кроне, по высотным слоям
-    y = O[:, 1]; bins = np.clip(((y - y.min()) / max(np.ptp(y), 1e-6) * 10).astype(int), 0, 9)
-    lim = np.array([np.percentile(rad[bins == b], 92) if (bins == b).sum() > 3 else rad.max() for b in range(10)])
-    o = np.clip(rad / np.maximum(lim[bins], 0.2), 0, 1)
-    ao = tr.dark + (1 - tr.dark) * o ** 1.6
+    O = np.array([c[0] + c[1] * c[4] * 0.5 for c in cards]); out = O - centre(O)
     for q, (c0, up, side, w, l, tile, hang, flex, ph, bend, imp, only, hue) in enumerate(cards):
-        pick = rng.random()
-        if pick > keep and imp < 1: continue
-        g = grow; w, l = w * g, l * g
+        if int((q + 1) * keep) == int(q * keep) and imp < 1: continue
+        c0 = c0 - up * l * (grow - 1) * (0 if hang else 0.5); w, l = w * grow, l * grow
         ny, nx = ((3, 3) if not hang and tr.kind != 'spruce' else (3, 2)) if lod == 0 else (2, 2)
         key = (tr.kind, tile, hang); t0, t1, (la, lb), (ra, rb) = TRIM.get(key) or TRIM.setdefault(key, trim(*key))
         n = norm(np.cross(side, up)); sg = 1.0 if n @ out[q] >= 0 else -1.0
@@ -119,12 +125,13 @@ def leaf_mesh(tr, lod, centre, ctr_k):
                 oo = v - centre(v[None])[0]
                 N.append(norm(norm(oo) * ctr_k + n * sg * (1 - ctr_k) + side * (u - 0.5) * 0.5 * sg))
                 U.append(((tile % 2 + 0.004 + 0.992 * u) / 2, (tile // 2 + 0.004 + 0.992 * (t if hang else 1 - t)) / 2))
-                C.append((ph % 1, min(flex + 0.25 * t, 1), ao[q], hue))
+                C.append((ph % 1, min(flex + 0.25 * t, 1), 0, hue))
         for iy in range(ny - 1):
             for ix in range(nx - 1):
                 a = base + iy * nx + ix; I += [a, a + 1, a + nx, a + 1, a + nx + 1, a + nx]
         base += nx * ny
-    P = np.array(P); return P, np.array(N), np.array(U), np.stack([np.full(len(P), L), np.full(len(P), -1.)], -1), np.array(C), np.array(I)
+    P, C = np.array(P), np.array(C); C[:, 2] = 1 - (1 - tr.dark) * depth(tr, P, centre)
+    return P, np.array(N), np.array(U), np.stack([np.full(len(P), L), np.full(len(P), -1.)], -1), C, np.array(I)
 
 
 def spline(p, n):
@@ -199,22 +206,25 @@ def spruce(seed, h, base_r, low=0.35, dense=1.0, ragged=0.16):
     return tr, lambda q: np.stack([np.interp(q[:, 1], p[:, 1], p[:, 0]), q[:, 1] - 0.35, np.interp(q[:, 1], p[:, 1], p[:, 2])], -1), 0.72
 
 
-def birch(seed, h, leaf=1.0, spread=0.3, first=0.27):
-    r = np.random.default_rng(seed); tr = Tree("birch"); tr.lods = ((1, 1), (0.85, 1.06), (0.45, 1.3)); tr.dark = 0.65
+def birch(seed, h, leaf=1.0, spread=0.3, first=0.27, full=1.0):
+    r = np.random.default_rng(seed); own_r = np.random.default_rng(seed + 500); tr = Tree("birch"); tr.lods = ((1, 1), (1, 1), (0.75, 1.12)); tr.dark = 0.35
     p = trunk_line(r, h, r.uniform(0.01, 0.05), 0.12, 40); R = 0.0072 * h + 0.022
     y = np.clip(p[:, 1] / h, 0, 1); tr.tube(p, R * (1 - y) ** 0.72 + 0.006, 0, 0, 0.7, seed * 0.31)
     n = int(23 * h / 16); ga = r.uniform(0, 6.28)
 
     def whips(q, L, ph, lush, d0, hue):
-        """Плети вдоль ветки q: тонкие, висят почти отвесно, листвы мало."""
+        """Плети вдоль ветки q: висят почти отвесно, крона полная, но просвечивает."""
         for j in range(max(int(L / 0.62), 1)):
             g = 0.25 + 0.75 * (j + r.random()) / max(int(L / 0.62), 1); c, dd = on(q, g); a = r.uniform(0, 6.28); side = np.array([np.cos(a), 0, np.sin(a)])
-            x = r.random(); k = lush * (0.5 + 0.7 * g)
-            tile = int(r.integers(2)) if x < 0.36 * k else 2 if x < 0.36 * k + 0.42 * min(k + 0.15, 1) else 3
+            if r.random() < 0.36 * lush * (0.5 + 0.7 * g): r.integers(2)  # лишнее число: ряд ветвей не сдвигать
             ln = r.uniform(1.3, 2.7) * (0.75 + 0.35 * g); dn = norm(-UP + dd * r.uniform(0.05, 0.5) + r.normal(0, .08, 3))
             z = np.linspace(0, 1, 5)[:, None]; own = c + ln * r.uniform(0.35, 0.72) * (-UP * z ** 1.25 + dd * [1, 0, 1] * r.uniform(0.1, 0.4) * (1 - (1 - z) ** 2.5)) + side * r.normal(0, 0.05) * ln * z ** 1.5 + np.cumsum(r.normal(0, 0.012, (5, 3)), 0) * ln * z  # сперва вбок, потом отвесно
             tr.tube(own, np.linspace(0.0045, 0.002, 5), 2, 0.6, 0.85, ph + j * .07)  # живой прут рядом с нарисованными
-            tr.card(c + UP * 0.03, dn, side, ln * r.uniform(0.42, 0.62), ln, tile, True, 0.55 + 0.2 * g, ph + j * .07, hue=np.clip(hue + r.normal(0, .2), 0, 1))
+            w = ln * r.uniform(0.42, 0.62); hue2 = np.clip(hue + r.normal(0, .2), 0, 1)
+            for b in range(1 + (own_r.random() < 0.4 * full)):  # вторая прядь поперёк первой
+                x = own_r.random(); tile = int(own_r.integers(2)) if x < 0.45 * full else 2 if x < 0.85 * full else 3
+                s2 = side if b == 0 else norm(np.cross(side, UP) + side * own_r.normal(0, 0.4)); o2 = c + UP * 0.03 + b * (dd * [1, 0, 1] * own_r.uniform(-.3, .3) - UP * own_r.uniform(0, 0.3))
+                tr.card(o2, dn, s2, w, ln * (1 if b == 0 else 0.85), tile, True, 0.55 + 0.2 * g, ph + j * .07, hue=hue2)
 
     for i in range(n):
         t = first + (0.97 - first) * (max(i + r.uniform(-.4, .4), 0) / n) ** 0.85; ga += 2.4 + r.normal(0, 0.4)
@@ -306,14 +316,16 @@ def lobes(r, count, box, size, dens, y_flat=1.0):
     return np.vstack(out), np.array(C)
 
 
-def broad(seed, h, rx, y0, n_lobes, size, step, leaf=(0.9, 1.35), tip=0.0085, dens=17, thin=0.0, sag=0.010, rmax=None, gaps=0.1):
-    r = np.random.default_rng(seed); tr = Tree("broad"); tr.lods = ((1, 1), (0.72, 1.14), (0.32, 1.55)); tr.dark = 0.42
+def broad(seed, h, rx, y0, n_lobes, size, step, leaf=(0.9, 1.35), tip=0.0085, dens=17, thin=0.0, sag=0.010, rmax=None, gaps=0.05):
+    r = np.random.default_rng(seed); tr = Tree("broad"); tr.lods = ((1, 1), (1, 1), (0.75, 1.12)); tr.dark = 0.25
     pts, C = lobes(r, n_lobes, (rx, y0, h - 0.4), size, dens)
     top = y0 + (h - y0) * 0.88; p = trunk_line(r, top, r.uniform(0.0, 0.05), 0.08 * h / 14, max(int(top / step), 6))
+    for q in (pts, C):  # маковка куполом, а не обрубком
+        k = np.clip((q[:, 1] - y0) / (h - y0) * 1.7 - 0.7, 0, 1); q[:, [0, 2]] *= (1 - 0.42 * k ** 1.5)[:, None]; q[:, 1] -= 0.10 * (h - y0) * np.clip(np.hypot(q[:, 0], q[:, 2]) / rx, 0, 1.3) ** 2 * k
     N, par = colonize(p, pts, step, size * 2.2, step * 1.6)
     N[len(p):] += r.normal(0, step * 0.13, (len(N) - len(p), 3))
     N, rad, far, tips = skeleton(tr, r, N, par, tip, 2.25, len(p), sag, rmax)
-    if h > 9:  # нижние сучья: длинные, тёмные, почти голые
+    if h > 9:  # нижние сучья: длинные, тёмные
         for i in range(8):
             t = r.uniform(0.17, 0.5); o = at_y(p, t * h) if t * h < p[-1, 1] else p[-1]; a = i * 2.4 + r.normal(0, 0.4); L = r.uniform(2.6, 5.2) * (1.1 - t * 0.6); u = np.linspace(0, 1, 11)
             d = np.array([np.cos(a), 0, np.sin(a)]); el = r.uniform(0.15, 0.75); w = np.cumsum(r.normal(0, 0.045, (11, 3)), 0) * L * 0.55 * u[:, None]
@@ -324,28 +336,39 @@ def broad(seed, h, rx, y0, n_lobes, size, step, leaf=(0.9, 1.35), tip=0.0085, de
                 q2 = c + d2 * (l2 * v)[:, None] + np.cumsum(r.normal(0, 0.05, (6, 3)), 0) * v[:, None]; tr.tube(q2, np.linspace(0.013, 0.004, 6), 2, 0.2, 0.45, ph)
                 if r.random() < 0.55:
                     ln = r.uniform(*leaf); tr.card(q2[-1], d2, norm(np.cross(d2, r.normal(0, 1, 3))), ln, ln, 2 if r.random() < 0.6 else 3, flex=0.5, phase=ph, hue=r.random())
-    tint = r.random(len(C)) ** 1.3; full_of = r.permutation(np.linspace(0.12, 0.95, len(C)))  # один ком ещё в листве, другой почти облетел
+    tint = r.random(len(C))
     for full, q, ph in tips:
-        near = np.linalg.norm(C - q[-1], axis=1).argmin(); hue = tint[near]; lush = full_of[near] if gaps > 0.1 else 0.85
-        if gaps and r.random() > lush: continue  # голые ветви
+        near = np.linalg.norm(C - q[-1], axis=1).argmin(); hue = tint[near]
+        if r.random() < gaps: continue  # голые ветви
         for i in range(1, len(q)):
             k = full[i]
             if k < len(p) or rad[k] > tip * 3.2: continue
             end = i == len(q) - 1
             for b in range(2 if end else 1):
-                if not end and r.random() < 0.34 + thin: continue
+                if not end and r.random() < 0.15 + thin: continue
                 d = norm(q[i] - q[i - 1]); up = norm(d * 0.7 + r.normal(0, 0.55, 3) + norm(q[i] - [0, q[i][1] - 1.0, 0]) * 0.45); side = norm(np.cross(up, r.normal(0, 1, 3)))
-                ln = r.uniform(*leaf); tile = int(r.integers(2)) if r.random() > 0.38 + thin else 2 if r.random() < 0.6 else 3
+                ln = r.uniform(*leaf); tile = int(r.integers(4))
                 tr.card(q[i] - up * 0.08 * ln, up, side, ln * r.uniform(0.85, 1.05), ln, tile, flex=0.3 + min(far[k] / 9, 0.45), phase=ph, bend=r.uniform(0, 0.25), hue=np.clip(hue + r.normal(0, .12), 0, 1))
+    low = y0 + (h - y0) * 0.5; turn = r.uniform(0, 6.28)
+    for c in N[:len(p)][p[:, 1] > low]:  # верх ствола одет короткими сучьями, к маковке короче: крона сходится куполом
+        k = (c[1] - low) / (p[-1, 1] - low)
+        for _ in range(2):
+            turn += 2.4 + r.normal(0, 0.3); L = size * (1.55 - 1.15 * k) * r.uniform(0.7, 1.15); u = np.linspace(0, 1, 6)[:, None]; d = norm(np.array([np.cos(turn), 0.25 + 0.9 * k, np.sin(turn)]))
+            q = c + d * L * u + UP * 0.12 * L * u ** 2 + np.cumsum(r.normal(0, 0.03, (6, 3)), 0) * L * u; ph = r.random(); hue = r.random(); tr.tube(q, np.linspace(tip * 2.2, tip * 0.6, 6), 2, 0.1, 0.5, ph)
+            for g in (0.45, 0.7, 0.95, 1.0):
+                o, dd = on(q, g); up = norm(dd * 0.8 + r.normal(0, 0.5, 3)); ln = r.uniform(*leaf)
+                tr.card(o - up * 0.08 * ln, up, norm(np.cross(up, r.normal(0, 1, 3))), ln, ln, int(r.integers(4)), flex=0.3 + 0.3 * g, phase=ph, bend=r.uniform(0, 0.25), hue=np.clip(hue + r.normal(0, .12), 0, 1))
     def centre(q):  # нормаль — от середины своего кома и всей кроны
         d = np.linalg.norm(q[:, None] - C[None], axis=2); c = C[d.argmin(1)]; m = np.array([0, y0 + (h - y0) * 0.35, 0])
         return c * 0.55 + m * 0.45 - UP * size * 0.4
+    deep = depth(tr, np.array([c[0] + c[1] * c[4] * 0.5 for c in tr.cards]), centre)  # в тёмной глубине листвы вдвое меньше: её не видно, а рисовать дорого
+    tr.cards = [c for c, d in zip(tr.cards, deep) if d < 0.8 or r.random() < 0.5]
     return tr, centre, 0.68
 
 
 def pine(seed, h, rx, crown, tiers):
     """Сосна: ярусы кривых сучьев, на концах редкие лапы, между ярусами небо."""
-    r = np.random.default_rng(seed); tr = Tree("pine"); tr.lods = ((1, 1), (0.66, 1.18), (0.3, 1.65)); tr.dark = 0.5
+    r = np.random.default_rng(seed); tr = Tree("pine"); tr.lods = ((1, 1), (1, 1), (0.75, 1.12)); tr.dark = 0.4
     p = trunk_line(r, h * 0.95, r.uniform(0.02, 0.06), 0.16, int(h / 0.42)); R = 0.0095 * h + 0.02; y = np.clip(p[:, 1] / h, 0, 1)
     tr.tube(p, R * (1 - y) ** 0.62 + 0.012, 0, 0, 0.45, seed * 0.37); ends = []; ga = r.uniform(0, 6.28)
 
@@ -381,9 +404,9 @@ def pine(seed, h, rx, crown, tiers):
 
 ALL = [
     ("birch_a", lambda: birch(1, 16.5, 1.0, 0.34)), ("birch_b", lambda: birch(2, 14.5, 0.85, 0.36, 0.3)), ("birch_c", lambda: birch(3, 18, 0.9, 0.30, 0.32)),
-    ("birch_bare", lambda: birch(4, 15.5, 0.28, 0.34, 0.26)),
-    ("broad_a", lambda: broad(11, 16, 4.7, 2.6, 20, 1.5, 0.42, rmax=0.26, gaps=0.3)), ("broad_b", lambda: broad(12, 13, 4.5, 2.4, 15, 1.45, 0.42, thin=0.1, rmax=0.21, gaps=0.28)),
-    ("broad_c", lambda: broad(13, 18, 3.9, 3.4, 19, 1.45, 0.42, rmax=0.24, gaps=0.28)),
+    ("birch_bare", lambda: birch(4, 15.5, 0.28, 0.34, 0.26, 0.6)),
+    ("broad_a", lambda: broad(11, 16, 4.7, 2.6, 20, 1.5, 0.42, rmax=0.26)), ("broad_b", lambda: broad(12, 13, 4.5, 2.4, 15, 1.45, 0.42, thin=0.1, rmax=0.21)),
+    ("broad_c", lambda: broad(13, 18, 3.9, 3.4, 19, 1.45, 0.42, rmax=0.24)),
     ("young_a", lambda: broad(21, 4.6, 1.25, 0.9, 9, 0.62, 0.2, (0.5, 0.85), 0.0045, 260, sag=0.02, rmax=0.045)),
     ("young_b", lambda: broad(22, 3.4, 1.0, 0.6, 7, 0.55, 0.18, (0.45, 0.75), 0.0045, 300, 0.12, sag=0.02, rmax=0.036)),
     ("young_c", lambda: broad(23, 6.2, 1.5, 1.3, 11, 0.75, 0.24, (0.55, 0.95), 0.005, 170, sag=0.02, rmax=0.06)),
@@ -399,7 +422,7 @@ def write(f, parts):
     for a, t in ((P, "<f4"), (N, "<f4"), (U, "<f4"), (U2, "<f4"), (np.clip(C, 0, 1), "<f4"), (I, "<i4")): np.asarray(a, t).tofile(f)
 
 
-info = []
+info = json.load(open(f"{os.path.dirname(os.path.abspath(__file__))}/../data/trees.json")); at = {row["name"]: i for i, row in enumerate(info)}
 for name, make in ALL:
     if len(sys.argv) > 2 and not any(q in name for q in sys.argv[2:]): continue
     tr, centre, k = make(); row = {"name": name, "tris": []}
@@ -410,5 +433,5 @@ for name, make in ALL:
         if lod == 0:
             al = np.vstack([b[0], l[0]]); row["height"] = round(float(al[:, 1].max()), 2); row["reach"] = round(float(np.hypot(al[:, 0], al[:, 2]).max()), 2)
             q, w = tr.tubes[0][0], tr.tubes[0][1]; row["trunk"] = round(float(np.interp(1.0, q[:, 1], w)), 3)
-    print(row); info.append(row)
-if len(sys.argv) <= 2: json.dump(info, open(f"{OUT}/trees.json", "w"), indent=1)
+    print(row); info[at[name]] = row
+json.dump(info, open(f"{OUT}/trees.json", "w"), indent=1)

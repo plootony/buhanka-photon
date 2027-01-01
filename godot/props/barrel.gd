@@ -7,18 +7,14 @@ extends RigidBody3D
 
 var net_ready := true ## Fusion нужен хотя бы один параметр в списке
 
-var _timer := randf() * 0.2
-
 
 func _ready() -> void:
 	sync.authority_requested.connect(func(_id: int) -> bool: return true)
+	Net.rounds.join(self, true)
 
 
-func _physics_process(delta: float) -> void:
-	_timer -= delta
-	if _timer > 0.0:
-		return
-	_timer = 0.2
+## Пять раз в секунду, из общего обхода.
+func look_round() -> void:
 	if sync.has_authority() or Net.local_id() == 0:
 		return
 	if sync.get_owner_id() == 0 and Net.is_master():

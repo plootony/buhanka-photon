@@ -1,13 +1,24 @@
+#[versions]
+view = "";
+picture = "#define PICTURE"; // зеркала и отражения машины: сразу в кадр, смаза и углов у них нет
+
 #[compute]
 #version 450
+#VERSION_DEFINES
 // Туман: дальняя дымка и низовые слои над полем и водой. Идёт по лучу до глубины, высоту земли берёт со сглаженной карты.
 layout(local_size_x = 8, local_size_y = 8) in;
 
+#ifndef PICTURE
 layout(set = 0, binding = 0) uniform sampler2D color_tex;
+#endif
 layout(set = 0, binding = 1) uniform sampler2D depth_tex;
 layout(set = 0, binding = 2) uniform sampler2D land_tex; // R — сглаженная высота, G — густота леса
 layout(set = 0, binding = 3) uniform sampler2D noise_tex;
+#ifdef PICTURE
+layout(rgba16f, set = 0, binding = 4) uniform restrict image2D result;
+#else
 layout(rgba16f, set = 0, binding = 4) uniform restrict writeonly image2D result;
+#endif
 layout(set = 0, binding = 5, std140) uniform Params {
 	mat4 cam; // камера -> мир
 	vec4 proj; // 1/P00, 1/P11, Z.z, W.z
@@ -22,6 +33,7 @@ layout(set = 0, binding = 5, std140) uniform Params {
 
 const int STEPS = 14;
 const float REACH = 3600.0;
+const float NEAR = 20.0; // ближе тумана нет, м: у самой камеры кадр остаётся чистым
 
 vec3 place(ivec2 at, vec2 size) {
 	float d = texelFetch(depth_tex, at, 0).r;
@@ -30,6 +42,7 @@ vec3 place(ivec2 at, vec2 size) {
 	return vec3(ndc * p.proj.xy, -1.0) * z;
 }
 
+#ifndef PICTURE
 // Затенение в углах, под машиной и в траве — прямо по глубине. Встроенное SSAO ради нормалей рисует весь лес вторым выходом
 // и стоит втрое дороже. Дрожание по кадрам сглаживает TAA.
 float corners(ivec2 px, ivec2 size, vec3 at, float jitter) {
@@ -56,15 +69,20 @@ float corners(ivec2 px, ivec2 size, vec3 at, float jitter) {
 	float ao = clamp(1.0 - sum / float(TAPS) * p.wind.z, 0.0, 1.0);
 	return mix(ao, 1.0, smoothstep(45.0, 80.0, z));
 }
+#endif
 
 void main() {
 	ivec2 px = ivec2(gl_GlobalInvocationID.xy);
 	ivec2 size = imageSize(result);
 	if (any(greaterThanEqual(px, size))) return;
+#ifdef PICTURE
+	vec4 src = imageLoad(result, px);
+#else
 	vec4 src = texelFetch(color_tex, px, 0);
+#endif
 	float d = texelFetch(depth_tex, px, 0).r;
 	vec2 ndc = (vec2(px) + 0.5) / vec2(size) * 2.0 - 1.0;
-	vec3 view = vec3(ndc.x * p.proj.x, ndc.y * p.proj.y, -1.0);
+	vec3 view = vec3(ndc * p.proj.xy, -1.0);
 	float z = p.proj.w / max(d + p.proj.z, 1e-7);
 	float len = length(view);
 	bool sky = d <= 0.0;
@@ -73,10 +91,12 @@ void main() {
 	vec3 eye = p.cam[3].xyz;
 
 	float jitter = fract(52.9829189 * fract(dot(vec2(px) + 5.588238 * mod(p.sun.w, 64.0), vec2(0.06711056, 0.00583715))));
-	if (!sky && z < 80.0 && p.wind.z > 0.0) {
+#ifndef PICTURE
+	if (!sky && z < 80.0) {
 		float glare = smoothstep(0.25, 1.0, max(src.r, max(src.g, src.b))); // огни и освещённое фарами не темним
 		src.rgb *= mix(corners(px, size, view * z, jitter), 1.0, glare);
 	}
+#endif
 
 	// Цвет дымки по направлению — как в sky.gdshader
 	float off = degrees(acos(clamp(dot(normalize(dir.xz + 1e-5), normalize(p.sun.xz)), -1.0, 1.0)));
@@ -88,9 +108,10 @@ void main() {
 
 	// Низовые слои
 	float through = 1.0;
-	if (dist > 6.0 && !(sky && dir.y > 0.2)) {
-		float prev = 0.0;
-		for (int i = 0; i < STEPS; i++) {
+	if (dist > NEAR && !(sky && dir.y > 0.2)) {
+		int from = int(max(sqrt(NEAR / dist) * float(STEPS) - jitter, 0.0)); // шаги ближе NEAR ничего не дают
+		float prev = dist * float(from * from) / float(STEPS * STEPS);
+		for (int i = from; i < STEPS; i++) {
 			// шаги растут с расстоянием
 			float k = (float(i) + jitter) / float(STEPS);
 			float t = dist * k * k;
@@ -110,8 +131,7 @@ void main() {
 			float dh = h1 - h0;
 			float fill = abs(dh) < 0.01 ? exp(-0.5 * (h0 + h1)) : (exp(-h0) - exp(-h1)) / dh;
 			float dens = p.warm.a * n * fill * (1.0 - 0.2 * land.g);
-			// у самой камеры тумана нет: кадр остаётся чистым
-			dens *= smoothstep(20.0, 190.0, t);
+			dens *= smoothstep(NEAR, 190.0, t);
 			through *= exp(-dens * (next - prev));
 			prev = next;
 		}
@@ -121,5 +141,5 @@ void main() {
 	c = mix(low, c, through);
 	// Ночью дальние предметы черны, и всё, что в них светит, — воздух в свете фар и фонарей перед ними: дымка его не закрывает
 	if (!sky) c += min(src.rgb, vec3(0.12)) * (1.0 - (1.0 - far_a) * through) * p.wind.w;
-	imageStore(result, px, vec4(c, src.a));
+	imageStore(result, px, vec4(c, 1.0));
 }

@@ -6,6 +6,7 @@ const BusScene := preload("res://vehicle/bukhanka.tscn")
 const PartScene := preload("res://parts/car_part.tscn")
 const CanisterScene := preload("res://items/canister.tscn")
 const BarrelScene := preload("res://props/barrel.tscn")
+const TableScene := preload("res://items/item_table.tscn")
 const ClockScene := preload("res://game/sky_clock.tscn")
 const LocalSpawner := preload("res://game/local_spawner.gd")
 
@@ -31,6 +32,7 @@ func _ready() -> void:
 	spawner.add_spawnable_scene(PartScene)
 	spawner.add_spawnable_scene(BarrelScene)
 	spawner.add_spawnable_scene(ClockScene)
+	spawner.add_spawnable_scene(TableScene)
 	if has_node(^"WorldEnvironment"):  # полигон; у дороги свет свой, mood/atmosphere.gd
 		Gfx.setup_world(($WorldEnvironment as WorldEnvironment).environment, $Sun)
 	# На паузе трава и зеркала считаются дальше: ручки графики видны сразу. Летящие листья и брызги замирают со всеми
@@ -126,6 +128,7 @@ func _on_session_started() -> void:
 	# Мир (машину и лут) создаёт первый игрок в комнате. Опоздавшие получат
 	# эти объекты из состояния комнаты автоматически.
 	if Net.is_master() and get_tree().get_nodes_in_group(&"vehicles").is_empty():
+		(spawner.spawn(TableScene) as ItemTable).begin()
 		var bus: Node3D = spawner.spawn(BusScene)
 		bus.net_vid = Net.local_id() * 1000 + 1
 		bus.global_transform = bus_spawn.global_transform

@@ -6,11 +6,11 @@ extends Node3D
 const PART := 10.0 ## Узор плитки собран из участков такого размера
 const SIDE := 4
 const TILE := PART * SIDE
-const PER_SIDE := 27 ## Пучков на сторону участка
+const PER_SIDE := 30 ## Пучков на сторону участка
 const GROUP := 64 ## Пучков в одной группе grass_pick.glsl
 const JOBS := 16384
 ## Подробности: [с какого расстояния, сетка, сколько пучков вмещает]. Сетка чаще меняется, чем в файлах: лишние травинки обрезаны.
-const STEPS: Array[Array] = [[0.0, 0, 6000], [8.5, 0, 6000], [11.5, 1, 24000], [28.0, 1, 24000], [33.0, 1, 24000], [39.0, 2, 90000]]
+const STEPS: Array[Array] = [[0.0, 0, 6000], [8.5, 0, 6000], [11.5, 1, 28000], [28.0, 1, 24000], [33.0, 1, 24000], [39.0, 2, 100000]]
 
 var reach := 190.0 ## Докуда растёт
 var thick := 1.0 ## Густота вблизи, доля узора
@@ -138,7 +138,8 @@ func follow(camera: Camera3D) -> void:
 
 ## Какие куски узора проверять: запас в метр — столько камера проедет до следующего раза.
 func _list_jobs(at: Vector2) -> void:
-	_jobs.clear()
+	_jobs.resize(JOBS * 4)
+	var o := 0
 	var n := _pattern.size() / 4
 	for j in range(floori((at.y - reach) / TILE), floori((at.y + reach) / TILE) + 1):
 		for i in range(floori((at.x - reach) / TILE), floori((at.x + reach) / TILE) + 1):
@@ -147,10 +148,13 @@ func _list_jobs(at: Vector2) -> void:
 			if d > reach or not _grows(Vector2i(i, j)):
 				continue
 			var count := mini(ceili(n * thick * minf(1.0, pow(full / maxf(d, full), 1.05)) * (1.0 - smoothstep(reach * 0.6, reach, d))) + SIDE * SIDE, n)
-			for k in range(0, count, GROUP):
-				_jobs.append_array([from.x, from.y, k, mini(GROUP, count - k)])
-	if _jobs.size() > JOBS * 4:
-		_jobs.resize(JOBS * 4)
+			for k in range(0, mini(count, (JOBS - o / 4) * GROUP), GROUP):
+				_jobs[o] = from.x
+				_jobs[o + 1] = from.y
+				_jobs[o + 2] = k
+				_jobs[o + 3] = mini(GROUP, count - k)
+				o += 4
+	_jobs.resize(o)
 
 
 ## Есть ли в плитке суша.

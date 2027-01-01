@@ -72,7 +72,7 @@ void fragment() {
 	vec2 lo = fract(lp) - 0.3 - 0.4 * lr.xy;
 	float la = lr.z * 6.28;
 	lo = vec2(lo.x * cos(la) - lo.y * sin(la), lo.x * sin(la) + lo.y * cos(la)) * vec2(1.0, 1.9);
-	float many = clamp(rim * hard * 0.75 + 0.5 * smoothstep(0.55, 0.8, big.r * 0.5 + mid.b * 0.5) + 0.05, 0.0, 0.8);
+	float many = clamp(rim * hard * 0.25 + 0.2 * smoothstep(0.55, 0.8, big.r * 0.5 + mid.b * 0.5) + 0.02, 0.0, 0.8);
 	float leaf_far = smoothstep(0.35, 1.0, max(fwidth(p.x), fwidth(p.y)) / 0.075);
 	float litter = mix(step(lr.w, many) * (1.0 - smoothstep(0.30, 0.38, length(lo))), many * 0.32, leaf_far);
 	vec3 leaf = mix(mix(vec3(0.115, 0.058, 0.026), vec3(0.17, 0.105, 0.045), lr.x), vec3(0.062, 0.040, 0.026), step(0.5, lr.y));

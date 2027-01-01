@@ -18,13 +18,27 @@ vec3 squash(vec3 v) {
 	const float SOFT = 0.05; // край пятна скруглён, а не сломан углом
 	float h = max(SOFT - abs(full_depth - ground), 0.0) / SOFT;
 	float over = full_depth - (min(full_depth, ground) - h * h * SOFT * 0.25);
-	// Мнётся боковина у обода, протектор сохраняет толщину
+	// Сжимается почти ровно по высоте: боковина складывается валиком, а не ложится блином на землю
 	float u = clamp((depth - low) / (full_depth - low), 0.0, 1.0);
-	float bend = clamp(0.9 * (full_depth - low) / max(over, 0.001), 1.0, 2.0);
-	float sink = over * (1.0 - pow(1.0 - u, bend));
-	// Боковина выпирает у земли: сильнее всего посередине, у борта и под беговой дорожкой слабее
-	float belly = smoothstep(TIRE_IN, 0.285, r) * (1.0 - 0.75 * smoothstep(0.31, 0.365, r));
-	return v - down * sink + vec3(clamp(v.x * 10.0, -1.0, 1.0) * belly * over * 0.55, 0.0, 0.0);
+	float sink = over * (1.0 - pow(1.0 - u, 1.25));
+	// Длина боковины не меняется, поэтому лишнее уходит вбок, по корню. Плечо протектора подворачивается под валик
+	float belly = smoothstep(0.222, 0.31, r) * (1.0 - 0.55 * smoothstep(0.322, 0.366, r));
+	float out_by = sqrt(0.085 * over + 0.0001) - 0.01;
+	float fold = (over - 0.020) / 0.011; // складка там, где пятно кончается
+	out_by -= 0.022 * exp(-fold * fold);
+	return v - down * sink + vec3(clamp(v.x * 10.0, -1.0, 1.0) * belly * out_by, 0.0, 0.0);
+}
+
+// Куда после сплющивания смотрит направление t, касательное к резине в точке v
+vec3 squash_dir(vec3 v, vec3 t) {
+	return (squash(v + t * 0.002) - squash(v - t * 0.002)) / 0.004;
+}
+
+vec3 squash_normal(vec3 v, vec3 n) {
+	if (ground >= TIRE_OUT || length(v.yz) < TIRE_IN || dot(v, down) <= 0.0) return n;
+	vec3 a = normalize(cross(n, abs(n.x) < 0.7 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
+	vec3 q = cross(squash_dir(v, a), squash_dir(v, cross(n, a)));
+	return dot(q, q) > 1e-6 ? normalize(q) : n;
 }
 
 float hash(vec3 p) {

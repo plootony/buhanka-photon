@@ -28,24 +28,28 @@ const ULTRA := {
 	"rendering/lights_and_shadows/positional_shadow/atlas_16_bits": false,  # иначе в свете фар по асфальту бежит рябь
 }
 
-## Ручка «Тени»: во сколько раз больше карта солнца, во сколько дальше тени, сколько проб на мягкий край. Средние — как в ULTRA.
+## Ручка «Тени»: во сколько раз больше карта солнца, докуда тени, м, докуда самые чёткие, м, сколько проб на мягкий край. Средние — как в ULTRA.
 const SHADOWS: Array[Dictionary] = [
-	{size = 0.5, far = 0.7, soft = RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW},
-	{size = 1.0, far = 1.0, soft = RenderingServer.SHADOW_QUALITY_SOFT_LOW},
-	{size = 2.0, far = 1.4, soft = RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM},
+	{size = 0.5, far = 70.0, near = 20.0, soft = RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW},
+	{size = 1.0, far = 100.0, near = 16.0, soft = RenderingServer.SHADOW_QUALITY_SOFT_LOW},
+	{size = 2.0, far = 130.0, near = 10.0, soft = RenderingServer.SHADOW_QUALITY_SOFT_LOW},
 ]
-const SUN_FAR := 140.0 ## Докуда тени на полигоне, м. У дороги свои: mood/atmosphere.gd
+const SUN_BACK := 70.0 ## Сколько метров к солнцу от кадра ещё бросает тень: при 20 кроны выпадали, и у машины от них оставались светлые дыры
+const SUN_MAP_MAX := 4096 ## Больше — вид тот же, а кадр дольше на миллисекунду
 
 var ultra: bool = ProjectSettings.get_setting("graphics/ultra", false) ## Известно сразу, а не в _ready: главная сцена создаётся раньше него
 
 var _models := {} ## Имя файла → полная модель. Все сразу в памяти, чтобы машина не подвисала при появлении
 var _sun: DirectionalLight3D ## Солнце полигона
+var _warmed := false
 
 
 func _ready() -> void:
 	if ultra and DisplayServer.get_name() != "headless" and ProjectSettings.get_setting("graphics/ultra_version", 1) != ULTRA["graphics/ultra_version"]:
 		_refresh()
 	Prefs.changed.connect(_tune)
+	if ultra:
+		RenderingServer.environment_glow_set_use_bicubic_upscale(false) # на вид то же, а свечение вдвое дешевле
 	if ultra and has_full_models():
 		# Не load_threaded_request: у моделей общие материалы, и потоки загрузчика Godot изредка ждали друг друга вечно. Да и быстрее не было
 		for file in ResourceLoader.list_directory(FULL_MODELS):
@@ -70,6 +74,36 @@ func upgrade(root: Node) -> void:
 	if ultra:
 		for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D"):
 			mi.mesh = mesh(mi.mesh)
+
+
+## Собрать заранее шейдеры деталей и канистр, какими их рисует список лежащих предметов: исчезающими вдали. Иначе при пустом кеше
+## первая улёгшаяся на землю деталь останавливала игру на полторы секунды. Копии лежат под машиной: спрятанное Godot не собирает.
+func warm(car: Node3D, parts: Array[Node]) -> void:
+	if _warmed or not ultra or DisplayServer.get_name() == "headless":
+		return
+	_warmed = true
+	var hold := Node3D.new()
+	hold.position.y = -30.0
+	var can := MeshInstance3D.new() # канистры и бочки — простые фигуры с обычным материалом
+	can.mesh = BoxMesh.new()
+	can.material_override = StandardMaterial3D.new()
+	hold.add_child(can)
+	for part in parts:
+		for m: MeshInstance3D in part.find_children("*", "MeshInstance3D"):
+			var copy := MeshInstance3D.new()
+			copy.mesh = m.mesh
+			copy.material_overlay = m.material_overlay
+			for i in m.get_surface_override_material_count():
+				copy.set_surface_override_material(i, m.get_surface_override_material(i))
+			hold.add_child(copy)
+	for copy: MeshInstance3D in hold.get_children():
+		copy.visibility_range_end = 500.0
+		copy.visibility_range_end_margin = 8.0
+		copy.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	car.add_child(hold)
+	await get_tree().create_timer(1.0).timeout
+	if is_instance_valid(hold):
+		hold.queue_free()
 
 
 ## Пачка одинаковых предметов, 16 чисел на каждый: матрица по строкам и свои данные (INSTANCE_CUSTOM).
@@ -118,7 +152,7 @@ func setup_world(env: Environment, sun: DirectionalLight3D) -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_blend_splits = true
 	_sun = sun
-	_sun.directional_shadow_max_distance = SUN_FAR * shadows().far
+	reach_shadows(_sun)
 	env.ssao_enabled = true
 	env.ssao_radius = 0.6
 	env.ssao_intensity = 1.2
@@ -141,7 +175,21 @@ func shadows() -> Dictionary:
 
 ## Карта теней солнца; sharp — вдвое подробнее, для ясного дня.
 func size_shadows(sharp := false) -> void:
-	RenderingServer.directional_shadow_atlas_set_size(roundi(ULTRA["rendering/lights_and_shadows/directional_shadow/size"] * shadows().size) * (2 if sharp else 1), true)
+	var size := roundi(ULTRA["rendering/lights_and_shadows/directional_shadow/size"] * shadows().size) * (2 if sharp else 1)
+	RenderingServer.directional_shadow_atlas_set_size(mini(size, SUN_MAP_MAX), true)
+
+
+## Дальность теней и границы каскадов: из четырёх каждый следующий длиннее прежнего в одно и то же число раз.
+func reach_shadows(sun: DirectionalLight3D) -> void:
+	var near: float = shadows().near / shadows().far
+	sun.directional_shadow_max_distance = shadows().far
+	sun.directional_shadow_pancake_size = SUN_BACK
+	if sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS:
+		sun.directional_shadow_split_1 = 0.15
+		return
+	sun.directional_shadow_split_1 = near
+	sun.directional_shadow_split_2 = pow(near, 2.0 / 3.0)
+	sun.directional_shadow_split_3 = pow(near, 1.0 / 3.0)
 
 
 func _tune(key: StringName) -> void:
@@ -150,7 +198,7 @@ func _tune(key: StringName) -> void:
 	size_shadows()
 	RenderingServer.directional_soft_shadow_filter_set_quality(shadows().soft)
 	if is_instance_valid(_sun):
-		_sun.directional_shadow_max_distance = SUN_FAR * shadows().far
+		reach_shadows(_sun)
 
 
 ## Отражённый свет в салоне полигона (у дороги свет в кабине свой, vehicle/car_lights.gd): с тенями солнце туда почти не попадает, и мотора не видно.

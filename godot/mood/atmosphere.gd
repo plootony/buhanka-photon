@@ -177,7 +177,7 @@ func _ready() -> void:
 		_make_land_map()
 		env_node.compositor = Compositor.new()
 		env_node.compositor.compositor_effects = [lens]
-		_reach_shadows()
+		Gfx.reach_shadows(sun)
 		Prefs.changed.connect(_tune)
 	else:
 		_simplify()
@@ -335,27 +335,22 @@ func _apply() -> void:
 	lens.amount = Vector4(_now.fog_far, _now.fog_low, _now.fog_height, _now.fog_patch)
 
 
-## Тени ясного дня: чётче и дальше. В пасмурную погоду — прежние, они дешевле.
+## Тени ясного дня: чётче. В пасмурную погоду — прежние, они дешевле.
 func _sharpen(on: bool) -> void:
 	if on == _sharp or not Gfx.ultra:
 		return
 	_sharp = on
 	Gfx.size_shadows(on)
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if on else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_blend_splits = on
 	sun.light_angular_distance = 0.25 if on else 0.8
-	_reach_shadows()
-
-
-func _reach_shadows() -> void:
-	sun.directional_shadow_max_distance = (170.0 if _sharp else 130.0) * Gfx.shadows().far
+	Gfx.reach_shadows(sun)
 
 
 ## Ручка «Тени» действует и в ясный день, и в пасмурный.
 func _tune(key: StringName) -> void:
 	if key == &"shadows":
 		Gfx.size_shadows(_sharp)
-		_reach_shadows()
+		Gfx.reach_shadows(sun)
 
 
 func _process(delta: float) -> void:

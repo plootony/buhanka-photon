@@ -1,5 +1,6 @@
-"""Текстуры деревьев: из снимков веток и листьев (Poly Haven, ambientCG) собирает ветки-карточки и кору.
-  python3 -I trees/build/tex.py <папка с исходниками> <куда сложить *.raw>
+"""Текстуры деревьев: хвоя и кора — из снимков (Poly Haven, ambientCG), листья рисуются здесь же.
+  python3 -I trees/build/tex.py <папка с исходниками> <куда сложить *.raw> [spruce pine birch broad barks]
+Для birch и broad исходники не нужны. Лист серый, средней светлоты: цвет каждому дереву даёт tree.gdshaderinc: hue().
 Каждый файл — RGBA8 с полной цепочкой уменьшений; у листвы в уменьшениях сохранена доля закрытого."""
 import os, subprocess, sys
 import json
@@ -80,8 +81,9 @@ class Sprite:
 
 class Canvas:
     """Рисуем снизу вверх: каждое следующее ложится поверх. Каналы: цвет ×a, нормаль ×a, a."""
-    def __init__(s, n):
-        s.n = n; s.d = np.zeros((n, n, 7), np.float32)
+    def __init__(s, n, wide=1.0):
+        """wide — во сколько раз растянуть листья поперёк: карточка потом сожмётся во столько же."""
+        s.n = n; s.d = np.zeros((n, n, 7), np.float32); s.wide = wide
 
     def stamp(s, sp, x, y, ang, length, tint=(1, 1, 1), squash=1.0, tilt=(0, 0), flip=False):
         """x, y — куда черенок (доли полотна, y вниз), ang — куда смотрит верх (0 — вверх, по часовой), length — длина в долях."""
@@ -93,10 +95,11 @@ class Canvas:
         rx, ry = sp.root[0] * w, sp.root[1] * h
         cor = np.array([(a, b) for a in (-rx, w - rx) for b in (-ry, h - ry)]) * sc
         cor[:, 0] *= squash * (-1 if flip else 1)
-        X = x * n + cor[:, 0] * ca - cor[:, 1] * sa; Y = y * n + cor[:, 0] * sa + cor[:, 1] * ca
+        X = x * n + (cor[:, 0] * ca - cor[:, 1] * sa) * s.wide; Y = y * n + cor[:, 0] * sa + cor[:, 1] * ca
         x0, x1, y0, y1 = max(int(X.min()), 0), min(int(X.max()) + 2, n), max(int(Y.min()), 0), min(int(Y.max()) + 2, n)
         if x1 <= x0 or y1 <= y0: return
         px, py = np.meshgrid(np.arange(x0, x1) + 0.5 - x * n, np.arange(y0, y1) + 0.5 - y * n)
+        px = px / s.wide
         u = (px * ca + py * sa) / (sc * squash * (-1 if flip else 1)) + rx - 0.5
         v = (-px * sa + py * ca) / sc + ry - 0.5
         ok = (u >= 0) & (v >= 0) & (u < w - 1.001) & (v < h - 1.001)
@@ -139,6 +142,15 @@ class Canvas:
 
     def shade(s, k):
         s.d[..., :3] *= k
+
+    def under(s, top, k, wide=0.03):
+        """Положить поверх слой top. Нижний темнеет только под листвой: край ветки, за которым небо, остаётся светлым."""
+        a = top.d[..., 6:7]; low = a
+        while low.shape[0] > 4 / wide: low = half(low)
+        for _ in range(2): low = (low + np.roll(low, 1, 0) + np.roll(low, -1, 0) + np.roll(low, 1, 1) + np.roll(low, -1, 1)) / 5
+        while low.shape[0] < s.n: low = up(low)
+        s.d[..., :3] *= 1 - k * np.clip(low * 1.3, 0, 1); s.d = s.d * (1 - a) + top.d
+        s.__dict__.setdefault("main", []).extend(getattr(top, "main", []))
 
 
 def fill(rgb_pre, a):
@@ -325,96 +337,86 @@ def pine():
     chain("pine", tiles, lambda c: np.clip(c.mean(-1, keepdims=True) * 1.2, 0, 0.35))
 
 
-def leaves(name, stem, size=1024, thr=600):
-    b = f"acg/{name}/{name}_2K-JPG_"
-    c, n, a = load(b + "Color.jpg", size), load(b + "NormalGL.jpg", size), load(b + "Opacity.jpg", size, True)
-    a = np.clip((a - 0.35) / 0.3, 0, 1); out = []
-    for m, (y1, y2, x1, x2) in parts(a, thr):
-        if min(y2 - y1, x2 - x1) < size * 0.1: continue
-        q = (a * m)[y1:y2, x1:x2]
-        # светлая кайма снимка: сжать маску
-        e = q.copy(); e[1:] = np.minimum(e[1:], q[:-1]); e[:-1] = np.minimum(e[:-1], q[1:]); e[:, 1:] = np.minimum(e[:, 1:], q[:, :-1]); e[:, :-1] = np.minimum(e[:, :-1], q[:, 1:])
-        out.append(Sprite(c[y1:y2, x1:x2], n[y1:y2, x1:x2], e, stem))
-    print(name, len(out))
-    return out
+def leaf(r, lobed):
+    """Нарисованный лист, черенком вниз: берёзовый (зубчатый, с острым концом) или дубовый (лопастной)."""
+    n = 256; v, u = np.mgrid[0:n, 0:n].astype(np.float32); t = 1 - (v + 0.5) / n; x = (u + 0.5) / n * 2 - 1
+    x = x - r.normal(0, 0.10) * np.sin(np.pi * t)  # лист чуть изогнут
+    k = np.clip((t - 0.14) / 0.85, 0, 1); near = np.abs(x)
+    if lobed:
+        f = r.uniform(4.2, 5.4); wave = np.sin((k * f - near * 0.35 + 0.1 * np.sign(x) * r.uniform(-1, 1)) * 2 * np.pi - 1.6)
+        w = 0.66 * np.clip(np.sin(np.pi * k ** 1.35), 0, 1) ** 0.75 * (0.80 + 0.24 * wave)
+    else:
+        w = 0.72 * np.clip(np.sin(np.pi * k ** 0.62), 0, 1) ** 0.95 * (1 - 0.35 * k); w = w * (1 - 0.13 * ((k * 13 + near * 2) % 1))
+    a = np.clip((w - near) * n / 2 + 0.5, 0, 1) * (k > 0) * (k < 1)
+    a = np.maximum(a, np.clip((0.022 - near) * n / 2 + 0.5, 0, 1) * (t < 0.2) * (t > 0.015))  # черенок
+    side = (k * 6.5 - near * 1.7) % 1; vein = np.exp(-(np.minimum(side, 1 - side) / 0.07) ** 2) * 0.6 + np.exp(-(near / 0.035) ** 2)
+    blot = lattice(n, 5, 5, int(r.integers(1 << 30))) - 0.5
+    l = 0.90 + 0.16 * np.clip(vein, 0, 1) + 0.28 * blot + 0.10 * (0.5 - side)
+    warm = np.clip(near / np.maximum(w, 0.05), 0, 1) ** 4 * r.uniform(0, 0.16) + np.clip(blot - 0.25, 0, 1) * 0.6  # край и пятна желтее
+    col = np.stack([l * (1 + warm), l * (1 + warm * 0.3), l * (1 - warm)], -1) * 0.62
+    nx = np.sign(x) * 0.28 * np.clip(near / 0.05, 0, 1) + 0.25 * (side - 0.5); ny = 0.30 * (side - 0.5) + r.normal(0, 0.1)
+    nor = np.stack([nx, ny, np.sqrt(np.clip(1 - nx ** 2 - ny ** 2, 0, 1))], -1) * 0.5 + 0.5
+    return Sprite(col, nor, a.astype(np.float32), root=(0.5, 0.985))
 
 
-def leaf_tone(r, sp_mean, tone, k):
-    """Множитель, приводящий средний цвет листа к тону с разбросом."""
-    g = r.uniform(0.7, 1.2) * k
-    return np.array(tone) * g * r.uniform(0.9, 1.1, 3) / np.maximum(sp_mean, 0.05)
-
-
-def mean_of(sp):
-    d = sp.lv[-1].reshape(-1, 7).sum(0); return d[:3] / d[6]
-
-
-RUST = [(0.36, 0.25, 0.155), (0.31, 0.215, 0.14), (0.41, 0.31, 0.175), (0.25, 0.18, 0.125), (0.38, 0.32, 0.185)]
-GOLD = [(0.42, 0.335, 0.18), (0.37, 0.27, 0.16), (0.32, 0.225, 0.145), (0.44, 0.37, 0.19), (0.30, 0.265, 0.15)]
-
-
-def leafy(c, r, sprites, means, tones, p, cnt, size, k, start=0.12, droop=0.0, spread=1.0):
+def leafy(c, r, sprites, p, cnt, size, k, start=0.05, droop=0.0, spread=1.0):
+    """Листья вдоль веточки p; k — светлота слоя."""
     for i in range(cnt):
         t = start + (1 - start) * (i + r.random()) / cnt
         (x, y), d = along(p, min(t, 0.999))
-        q = r.integers(len(sprites)); a = d + (1 if i % 2 else -1) * r.uniform(0.3, 1.5) * spread
+        a = d + (1 if i % 2 else -1) * r.uniform(0.2, 1.4) * spread
         a = a + droop * np.sin(np.pi - a)  # лист свисает
-        tone = tones[r.integers(len(tones))]
-        c.stamp(sprites[q], x, y, a, size * r.uniform(0.7, 1.2), leaf_tone(r, means[q], tone, k), r.uniform(0.35, 1.0), (r.normal(0, .35), r.normal(0, .35)), r.random() < .5)
+        g = r.uniform(0.74, 1.16) * k; y_ = max(r.normal(0, 0.07), -0.06)  # лист к листу: светлее, желтее
+        c.stamp(sprites[r.integers(len(sprites))], x, y, a, size * r.uniform(0.7, 1.2), (g * (1 + y_), g, g * (1 - y_)), r.uniform(0.4, 1.0), (r.normal(0, .35), r.normal(0, .35)), r.random() < .5)
+
+
+def thin_leaf(c):  # просвет: светлее лист — тоньше
+    return np.clip(c.mean(-1, keepdims=True) * 1.25, 0, 1)
 
 
 def birch():
-    s = leaves("LeafSet008", "left")[1:] + leaves("LeafSet007", "left"); mm = [mean_of(q) for q in s]
-    r = np.random.default_rng(21); tiles = []
-    wood = (0.13, 0.09, 0.075)
-    # пряди: сверху вниз. Последняя — почти голая
-    for v, (st, cnt, lay) in enumerate(((5, 13, 2), (4, 13, 2), (4, 8, 1), (5, 3, 1))):
-        c = Canvas(T)
-        for layer in range(lay):
+    r = np.random.default_rng(21); s = [leaf(r, False) for _ in range(8)]; tiles = []
+    wood = (0.20, 0.155, 0.13); size = 0.040  # прядь около двух метров, лист 7–8 см
+    # пряди сверху вниз: две полные, пореже и редкая
+    for st, cnt in ((4, 30), (5, 26), (4, 24), (4, 17)):
+        c = Canvas(T, 2.7)
+        for layer in range(2):
+            top = Canvas(T, 2.7)
             for i in range(st):
-                x = 0.5 + (0.34 if v != 1 else 0.24) * (2 * (i + r.uniform(0.1, .9)) / st - 1)
-                ln = r.uniform(0.5, 0.95) * (1 - 0.35 * abs(2 * x - 1))
-                p = wobble(r, 0.5 + (x - 0.5) * 0.75, 0.01, np.pi - (x - 0.5) * 0.9, ln, 12, (x - 0.5) * 0.9, 0.07)
-                c.line(p, 0.0042, 0.0022, wood, True)
+                x = 2 * (i + r.uniform(0.15, .85)) / st - 1
+                ln = r.uniform(0.40, 0.97) * (1 - 0.2 * abs(x))
+                p = wobble(r, 0.5 + x * 0.33, 0.01, np.pi - x * 0.35, ln, 12, x * 0.35, 0.06)
+                top.line(p, 0.0042, 0.0022, wood, True)
                 for b in range(3):  # тонкие боковые
-                    (u, w), d = along(p, r.uniform(0.1, 0.7))
-                    q = wobble(r, u, w, d + r.choice([-1, 1]) * r.uniform(0.3, 0.7), r.uniform(0.1, 0.26), 5, 0, 0.08)
-                    c.line(q, 0.0026, 0.0016, wood)
-                    leafy(c, r, s, mm, RUST, q, max(cnt // 3, 1), 0.05, 0.7 + 0.15 * layer, 0.2, 0.7)
-                leafy(c, r, s, mm, RUST, p, cnt, 0.05, 0.7 + 0.15 * layer, 0.01, 0.7)
-            if layer < lay - 1: c.shade(0.78)
+                    (u, w), d = along(p, r.uniform(0.05, 0.75))
+                    q = wobble(r, u, w, d + r.choice([-1, 1]) * r.uniform(0.25, 0.7), r.uniform(0.08, 0.2), 5, 0, 0.08)
+                    top.line(q, 0.0026, 0.0016, wood); leafy(top, r, s, q, cnt // 4, size, 0.86 + 0.12 * layer, 0.1, 0.7)
+                leafy(top, r, s, p, cnt, size, 0.86 + 0.12 * layer, 0.01, 0.7)
+            c.under(top, 0.40)
         tiles.append(c)
-    for c in tiles: c.d[..., 2] = np.minimum(c.d[..., 2], c.d[..., 1] * 0.85)  # на снимках листьев синеватые блики
-    chain("birch", tiles, lambda c: np.clip(c.max(-1, keepdims=True) * 1.7, 0, 1))
+    chain("birch", tiles, thin_leaf)
 
 
 def broad():
-    s = leaves("LeafSet021", "down") + leaves("LeafSet008", "left")[1:] + leaves("LeafSet007", "left"); mm = [mean_of(q) for q in s]
-    r = np.random.default_rng(33); tiles = []
-    wood = (0.12, 0.09, 0.075)
-    for v, (st, cnt, fan, lay) in enumerate(((9, 10, 1.15, 3), (10, 9, 1.4, 3), (8, 6, 1.0, 2), (8, 3, 0.9, 2))):
+    r = np.random.default_rng(33); s = [leaf(r, True) for _ in range(8)]; tiles = []
+    wood = (0.17, 0.135, 0.115)
+    # веточка: побеги в стороны, на них пучки листьев, между пучками небо; последняя самая редкая
+    for side, cnt, size in ((7, 7, 0.150), (8, 6, 0.145), (6, 8, 0.155), (5, 6, 0.160)):
         c = Canvas(T)
-        for layer in range(lay):
-            ax = wobble(r, 0.5, 0.99, r.normal(0, 0.12), r.uniform(0.7, 0.85), 10, r.normal(0, 0.25), 0.07)
-            c.line(ax, 0.006, 0.002, wood, True)
-            for i in range(st):
-                (x, y), d0 = along(ax, 0.1 + 0.8 * (i + r.random()) / st)
-                a = d0 + (1 if i % 2 else -1) * fan * r.uniform(0.5, 0.95)
-                ln = r.uniform(0.3, 0.55) * (1 - 0.4 * i / st)
-                p = wobble(r, x, y, a, ln, 9, -(a - d0) * 0.35, 0.09)
-                c.line(p, 0.0034, 0.0016, wood, True)
-                for b in range(3):
-                    (u, w), d = along(p, r.uniform(0.25, 0.85))
-                    q = wobble(r, u, w, d + r.choice([-1, 1]) * r.uniform(0.4, 0.9), r.uniform(0.12, 0.26), 5, 0, 0.1)
-                    c.line(q, 0.0022, 0.001, wood)
-                    leafy(c, r, s, mm, GOLD, q, max(cnt // 2, 1), 0.07, 0.66 + 0.17 * layer, 0.2, 0.35)
-                leafy(c, r, s, mm, GOLD, p, cnt, 0.075, 0.66 + 0.17 * layer, 0.1, 0.35)
-            if layer < lay - 1: c.shade(0.72)
+        for layer in range(2):
+            top = Canvas(T)
+            ax = wobble(r, 0.5, 0.99, r.normal(0, 0.08), r.uniform(0.70, 0.78), 10, r.normal(0, 0.25), 0.07)
+            top.line(ax, 0.0055, 0.0022, wood, True); ends = [ax[-4:]]
+            for i in range(side):
+                g = 0.10 + 0.82 * (i + r.uniform(0.2, 0.8)) / side; (x, y), d0 = along(ax, g)
+                a = d0 + (1 if (i + layer) % 2 else -1) * r.uniform(0.65, 1.15); ln = r.uniform(0.26, 0.44) * (1.15 - 0.6 * g)
+                p = wobble(r, x, y, a, ln, 8, -(a - d0) * 0.4, 0.09); top.line(p, 0.0036, 0.0018, wood, True); ends.append(p)
+            for p in ends:
+                leafy(top, r, s, p, cnt, size, 0.86 + 0.14 * layer, 0.34, 0.25)
+                (x, y), d = along(p, 0.97); leafy(top, r, s, [(x, y), (x + 0.01 * np.sin(d), y - 0.01 * np.cos(d))], 2, size, 0.95 + 0.1 * layer, 0.2, 0.2, 0.5)
+            c.under(top, 0.42)
         tiles.append(c)
-    for c in tiles:  # мокрый побуревший лист конца осени
-        c.d[..., 2] = np.minimum(c.d[..., 2], c.d[..., 1] * 0.85); grey_ = c.d[..., :3] @ np.array([0.3, 0.6, 0.1], c.d.dtype)
-        c.d[..., :3] = (c.d[..., :3] * 0.7 + grey_[..., None] * 0.3) * np.array([0.76, 0.68, 0.66], c.d.dtype)
-    chain("broad", tiles, lambda c: np.clip(c.max(-1, keepdims=True) * 1.6, 0, 1))
+    chain("broad", tiles, thin_leaf)
 
 
 def lattice(n, cx, cy, seed):

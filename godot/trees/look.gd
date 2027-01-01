@@ -1,11 +1,11 @@
 extends Node3D
 ## Деревья в ряд под светом игры, для проверки вблизи: снимки в папку.
-##   godot --path godot res://trees/look.tscn -- <папка> <порода,порода> <даль,даль> [время 0..6] [sun|away]
+##   godot --path godot res://trees/look.tscn -- <папка> <порода,порода> <даль,даль> [время 0..6] [sun|away] [clear]
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	DirAccess.make_dir_recursive_absolute(args[0])
-	Mood.go(args[3].to_float() if args.size() > 3 else 0.0, true)
+	Mood.go(args[3].to_float() if args.size() > 3 else 0.0, true, float(args.has("clear")))
 	var away := args.size() > 4 and args[4] == "away"
 	add_child(load("res://mood/atmosphere.tscn").instantiate())
 	add_child(load("res://surface/surface.tscn").instantiate())

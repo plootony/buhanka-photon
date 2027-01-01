@@ -8,16 +8,24 @@ uniform float rough = 0.8;
 uniform float shine = 0.5;
 uniform bool full = false; // есть карта нормалей
 varying float radius;
+varying vec3 facing; // нормаль до сплющивания
 varying vec3 at; // точка колеса до сплющивания: пятна воды крутятся вместе с ним
 
 void vertex() {
 	radius = length(VERTEX.yz);
 	at = VERTEX;
+	facing = NORMAL;
 	VERTEX = squash(VERTEX);
 }
 
 void fragment() {
 	if (radius > cut) discard;
+	if (ground < TIRE_OUT) { // по точкам: сетка боковины редкая, складок на ней не видно
+		vec3 n = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(squash_normal(at, normalize(facing)), 0.0)).xyz);
+		NORMAL = FRONT_FACING ? n : -n;
+		TANGENT = normalize(TANGENT - n * dot(TANGENT, n));
+		BINORMAL = normalize(BINORMAL - n * dot(BINORMAL, n));
+	}
 	ALBEDO = texture(albedo_map, UV).rgb;
 	ROUGHNESS = rough;
 	SPECULAR = shine;

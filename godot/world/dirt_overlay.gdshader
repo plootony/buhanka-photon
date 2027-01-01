@@ -10,7 +10,7 @@ varying vec3 local;
 varying vec3 facing;
 varying float radius;
 
-void vertex() { local = (to_car * vec4(VERTEX, 1.0)).xyz; facing = mat3(to_car) * NORMAL; radius = length(VERTEX.yz); if (!by_height) VERTEX = squash(VERTEX); }
+void vertex() { local = (to_car * vec4(VERTEX, 1.0)).xyz; facing = mat3(to_car) * NORMAL; radius = length(VERTEX.yz); if (!by_height) { NORMAL = squash_normal(VERTEX, NORMAL); VERTEX = squash(VERTEX); } }
 
 void fragment() {
 	if (!by_height && radius > cut) discard;

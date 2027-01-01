@@ -6,7 +6,7 @@ extends Node3D
 
 const GROUND_Y := 0.0
 const STAND := 0.051  ## Высота корня машины, когда целые колёса радиусом 0,372 стоят на земле
-const FLAT_DROP := 0.055  ## Насколько ниже ступица спущенного колеса
+const FLAT_DROP := 0.08  ## Насколько ниже ступица спущенного колеса
 
 var car: Bukhanka
 var cam := Camera3D.new()

@@ -194,7 +194,7 @@ func _world() -> void:
 	camera.current = true
 	await _settle()
 	var usual := _look(parts)
-	check("По умолчанию как в Gfx.ULTRA", sky.sun.directional_shadow_max_distance == 130.0 and usual.lake > 0.9 and usual.puddles > 0.9 and usual.grass == 190.0, str(usual))
+	check("По умолчанию как в Gfx.ULTRA", sky.sun.directional_shadow_max_distance == Gfx.SHADOWS[1].far and usual.lake > 0.9 and usual.puddles > 0.9 and usual.grass == 140.0, str(usual))
 	for key: StringName in [&"shadows", &"water", &"grass", &"forest"]:
 		var seen := [usual]
 		for v in Prefs.about(key).options.size():
@@ -210,7 +210,7 @@ func _world() -> void:
 	Mood.go(Mood.DAY, true, 1.0)
 	var sunny := sky.sun.directional_shadow_max_distance
 	Prefs.put(&"shadows", 0)
-	check("Тени ясного дня тоже слушаются ручки", sunny == 170.0 and is_equal_approx(sky.sun.directional_shadow_max_distance, 119.0), "%.0f м" % sky.sun.directional_shadow_max_distance)
+	check("Тени ясного дня тоже слушаются ручки", sunny == Gfx.SHADOWS[1].far and sky.sun.directional_shadow_max_distance == Gfx.SHADOWS[0].far, "%.0f м" % sky.sun.directional_shadow_max_distance)
 	Prefs.reset(&"graphics")
 	Mood.go(Mood.START, true)
 	for p in parts:
@@ -224,12 +224,12 @@ func _settle() -> void:
 
 
 func _look(parts: Array[Node]) -> Dictionary:
-	var trees := 0.0
+	var trees := [] # рубежи подробностей: модели отбирает Picker
 	var shades := 0.0
 	for n: Array in parts[2]._nodes:
 		if n[1] == 3:
 			shades += n[0].visibility_range_end
-		else:
-			trees += n[0].visibility_range_end + n[0].visibility_range_begin
+	for k: Picker.Kind in parts[2]._picker._kinds:
+		trees.append([k.from, k.to])
 	return {sun = parts[0].sun.directional_shadow_max_distance, lake = parts[1]._lake_mirror.strength, puddles = parts[1]._road_mirror.strength, mirror = parts[1]._lake_mirror.share,
 			trees = trees, shades = shades, grass = parts[3]._grass.reach, bushes = parts[3].get_children().filter(func(n: Node) -> bool: return n is Scatter).map(func(s: Scatter) -> float: return s.share)}

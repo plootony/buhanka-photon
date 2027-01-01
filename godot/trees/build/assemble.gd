@@ -1,9 +1,9 @@
 extends SceneTree
 ## Собирает из *.raw и *.bin готовое в trees/data: наборы текстур, модели, съёмку дальних картинок.
-##   godot --path godot -s res://trees/build/assemble.gd -- <папка исходников> tex|mesh|shoot|far
+##   godot --path godot -s res://trees/build/assemble.gd -- <папка исходников> tex|mesh|shoot|far|crowns
 
 const OUT := "res://trees/data"
-const VIEWS := 8
+const VIEWS := 16
 const CELL := 1024
 
 var src := ""
@@ -30,31 +30,73 @@ func _initialize() -> void:
 			quit()
 		"far":
 			for k: String in ["c", "n"]:
-				var img := Image.create_from_data(2048, 4096, true, Image.FORMAT_RGBA8, FileAccess.get_file_as_bytes(src + "/out/far_%s.raw" % k))
+				var img := Image.create_from_data(4096, 4096, true, Image.FORMAT_RGBA8, FileAccess.get_file_as_bytes(src + "/out/far_%s.raw" % k))
 				img.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_SRGB if k == "c" else Image.COMPRESS_SOURCE_GENERIC)
 				ResourceSaver.save(ImageTexture.create_from_image(img), OUT + "/far_%s.res" % ("color" if k == "c" else "bump"), ResourceSaver.FLAG_COMPRESS)
+			crowns()
+			quit()
+		"crowns":
+			crowns()
 			quit()
 
 
 func pack(to: String, names: Array[String], suffix: String, size: int, srgb: bool) -> void:
 	var list: Array[Image] = []
+	var file := "%s/%s.res" % [OUT, to]
 	for n in names:
-		var img := Image.create_from_data(size, size, true, Image.FORMAT_RGBA8, FileAccess.get_file_as_bytes("%s/out/%s%s.raw" % [src, n, suffix]))
+		var raw := "%s/out/%s%s.raw" % [src, n, suffix]
+		if not FileAccess.file_exists(raw): # не пересобирали — слой остаётся прежним
+			list.append((load(file) as Texture2DArray).get_layer_data(list.size()))
+			continue
+		var img := Image.create_from_data(size, size, true, Image.FORMAT_RGBA8, FileAccess.get_file_as_bytes(raw))
 		img.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_SRGB if srgb else Image.COMPRESS_SOURCE_GENERIC)
 		list.append(img)
 	var t := Texture2DArray.new()
 	t.create_from_images(list)
-	print(to, " ", ResourceSaver.save(t, "%s/%s.res" % [OUT, to], ResourceSaver.FLAG_COMPRESS), " ", list[0].get_format(), " ", list[0].has_mipmaps())
+	print(to, " ", ResourceSaver.save(t, file, ResourceSaver.FLAG_COMPRESS), " ", list[0].get_format(), " ", list[0].has_mipmaps())
+
+
+## Из дальних картинок — то, что нужно тени кроны: far_shade.res — одна листва без коры, crowns.json — в каких клетках картинки она есть
+## (породы → ряды сверху вниз → биты слева направо), пустые trees.gd не рисует.
+func crowns() -> void:
+	const N := 12
+	var leaf := (load(OUT + "/far_color.res") as Texture2D).get_image()
+	var bark := (load(OUT + "/far_bump.res") as Texture2D).get_image()
+	leaf.decompress()
+	bark.decompress()
+	var size := leaf.get_size()
+	var a := leaf.get_data()
+	var b := bark.get_data()
+	var mask := PackedByteArray()
+	mask.resize(a.size() / 4)
+	for i in mask.size():
+		mask[i] = a[i * 4 + 3] if b[i * 4 + 3] >= 51 else 0
+	var img := Image.create_from_data(size.x, size.y, true, Image.FORMAT_R8, mask)
+	img.compress_from_channels(Image.COMPRESS_S3TC, Image.USED_CHANNELS_R)
+	ResourceSaver.save(ImageTexture.create_from_image(img), OUT + "/far_shade.res", ResourceSaver.FLAG_COMPRESS)
+	var cell := size.x / VIEWS
+	var out := []
+	for k in names().size():
+		var rows := PackedInt32Array()
+		rows.resize(N)
+		for y in cell:
+			for x in size.x:
+				if mask[(k * cell + y) * size.x + x] > 76:
+					rows[y * N / cell] |= 1 << (x % cell * N / cell)
+		out.append(rows)
+	FileAccess.open(OUT + "/crowns.json", FileAccess.WRITE).store_string(JSON.stringify(out))
 
 
 func names() -> Array:
-	return JSON.parse_string(FileAccess.get_file_as_string(src + "/mesh/trees.json"))
+	return JSON.parse_string(FileAccess.get_file_as_string(OUT + "/trees.json"))
 
 
 func meshes() -> void:
 	DirAccess.copy_absolute(src + "/mesh/trees.json", OUT + "/trees.json")
 	for row: Dictionary in names():
 		for lod in 3:
+			if not FileAccess.file_exists("%s/mesh/%s_%d.bin" % [src, row.name, lod]):
+				continue # породу не пересобирали
 			var f := FileAccess.open("%s/mesh/%s_%d.bin" % [src, row.name, lod], FileAccess.READ)
 			var mesh := ArrayMesh.new()
 			for i in 2:
@@ -107,7 +149,7 @@ func shoot() -> void:
 		for i in 2:
 			mi.set_surface_override_material(i, mats[i])
 		cam.size = size
-		for mode: int in [1, 2]:
+		for mode: int in [1, 2, 3]:
 			for m in mats:
 				m.set_shader_parameter(&"bake", mode)
 			for q in VIEWS:

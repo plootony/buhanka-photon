@@ -116,6 +116,23 @@ func _build() -> void:
 	_show_look()
 
 
+func pack() -> PackedByteArray:
+	return var_to_bytes([net_part, net_state, net_look])
+
+
+func unpack(state: PackedByteArray) -> void:
+	var it: Array = bytes_to_var(state)
+	net_part = it[0]
+	net_state = it[1]
+	net_look = it[2]
+
+
+## Заряд, ресурс и топливо видны только в подсказке.
+func look_key(state: PackedByteArray) -> Variant:
+	var it: Array = bytes_to_var(state)
+	return [it[0], it[1] & 3 if Bukhanka.is_wheel(it[0]) else 0, it[2]]
+
+
 ## После _build: до него меша ещё нет.
 func _show_look() -> void:
 	if net_part < 0:

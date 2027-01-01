@@ -70,7 +70,7 @@ void layer(sampler2D c, sampler2D n, vec2 p, float scale, float away, float w, i
 }
 
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
-// Простая графика: по одной выборке на слой, без рельефа и кочек. Травы сверху нет, поэтому земля в поле светлее и в её тон
+// Простая графика: по одной выборке на слой, без рельефа и кочек. Травы сверху нет, поэтому земля в поле светлее и в её тон (cover/grass.gdshader)
 Soil soil(vec2 p, float dist, float verge) {
 	vec4 m = texture(mask_map, map_uv(p));
 	float road = m.g * 63.75;
@@ -79,10 +79,12 @@ Soil soil(vec2 p, float dist, float verge) {
 	float ragged = mid.b * 0.6 + small.g * 0.4;
 	float litter = smoothstep(0.30, 0.62, m.r + (ragged - 0.5) * 0.7);
 	float shore = (m.b * 255.0 - 128.0) * 0.5;
-	float mud = max(1.0 - smoothstep(6.2, 8.5, road + (ragged - 0.5) * 5.0), 1.0 - smoothstep(0.2, 1.8, shore + (ragged - 0.5) * 2.0));
-	vec3 grass = texture(grass_c, p / 2.6).rgb * mix(vec3(0.62, 0.50, 0.33), vec3(0.42, 0.42, 0.26), smoothstep(0.35, 0.75, mid.g));
-	vec3 c = mix(grass, texture(litter_c, p.yx / 1.5).rgb * vec3(0.55, 0.52, 0.50), litter);
-	c = mix(c, texture(dirt_c, p / 2.2).rgb * mix(vec3(0.75, 0.68, 0.60), vec3(1.18, 1.0, 0.84), verge), max(mud * 0.8, verge));
+	float mud = max(1.0 - smoothstep(5.2, 6.8, road + (ragged - 0.5) * 3.0), 1.0 - smoothstep(0.2, 1.8, shore + (ragged - 0.5) * 2.0));
+	vec3 grass = texture(grass_c, p / 2.6).rgb * mix(vec3(0.38, 0.43, 0.38), vec3(0.62, 0.55, 0.50), smoothstep(0.35, 0.75, mid.g));
+	vec3 c = mix(grass, texture(litter_c, p.yx / 2.0).rgb * vec3(0.28, 0.35, 0.32), litter);
+	vec3 dirt = texture(dirt_c, p / 2.2).rgb;
+	dirt = mix(dirt, vec3(dot(dirt, vec3(0.3, 0.6, 0.1))), 0.6); // серо-бурая, как в ultra
+	c = mix(c, dirt * mix(vec3(0.72, 0.68, 0.60), vec3(1.05, 0.98, 0.88), verge), max(mud * 0.8, verge));
 	Soil s;
 	s.color = c * mix(0.7, 1.25, mid.b) * (1.0 - 0.25 * wetness);
 	s.normal = land_normal(p);
@@ -107,7 +109,7 @@ Soil soil(vec2 p, float dist, float verge) {
 
 	float litter = smoothstep(0.30, 0.62, m.r + (ragged - 0.5) * 0.7);
 	float moss = smoothstep(0.60, 0.80, mid.r * 0.7 + small.r * 0.3) * (0.25 + 0.6 * m.r);
-	float mud = 1.0 - smoothstep(6.2, 8.5, road + (ragged - 0.5) * 5.0);
+	float mud = 1.0 - smoothstep(5.2, 6.8, road + (ragged - 0.5) * 3.0);
 	float wet_shore = 1.0 - smoothstep(0.2, 1.8, shore + (ragged - 0.5) * 2.0);
 	mud = max(mud * 0.8, wet_shore);
 	float grass = (1.0 - litter) * (1.0 - mud);
@@ -117,21 +119,21 @@ Soil soil(vec2 p, float dist, float verge) {
 	float away = smoothstep(12.0, 55.0, dist);
 	vec4 c = vec4(0.0), b = vec4(0.0);
 	layer(grass_c, grass_n, p, 2.6, away, grass * (1.0 - moss * 0.8) * (1.0 - verge), c, b);
-	layer(litter_c, litter_n, p.yx, 1.5, away, litter * (1.0 - verge), c, b);
+	layer(litter_c, litter_n, p.yx, 2.0, away, litter * (1.0 - verge), c, b);
 	layer(moss_c, moss_n, p + 3.7, 3.3, away, moss * (1.0 - mud) * (1.0 - verge), c, b);
 	layer(mud_c, mud_n, p, 2.4, away, mud, c, b);
 	layer(dirt_c, dirt_n, p, 2.2, away, verge, c, b);
 	c.rgb /= max(c.a, 0.0001);
+	c.rgb = mix(c.rgb, vec3(dot(c.rgb, vec3(0.3, 0.6, 0.1))), 0.6 * verge); // обочина — серо-бурая грязь
 	b.rgb /= max(b.a, 0.0001);
 
 	Soil s;
-	// Осень и сырость: темнее и рыжее исходников, крупные пятна тона
-	// Дернина пятнами: бурая, оливковая, серая ветошь; вдали сходится с тоном травы (cover/grass.gdshader)
-	vec3 tint = mix(vec3(0.17, 0.135, 0.11), vec3(0.23, 0.185, 0.14), smoothstep(0.25, 0.75, big.r * 0.5 + mid.b * 0.5));
-	tint = mix(tint, vec3(0.13, 0.155, 0.10), 0.8 * smoothstep(0.35, 0.75, mid.g * 0.6 + small.g * 0.4));
-	tint = mix(tint, vec3(0.17, 0.165, 0.17), 0.7 * smoothstep(0.62, 0.85, mid.a * 0.5 + small.b * 0.5));
-	tint = mix(tint, mix(vec3(0.33, 0.36, 0.38), vec3(1.25, 1.2, 1.2), mud), clamp(mud + litter, 0.0, 1.0));
-	tint = mix(tint, vec3(1.18, 1.0, 0.84), verge);
+	// Дернина пятнами: сочная, оливковая, желтоватая — те же пятна и тот же тон вдали, что у травы (cover/grass.gdshader)
+	vec3 tint = mix(vec3(0.100, 0.130, 0.125), vec3(0.155, 0.165, 0.150), smoothstep(0.3, 0.7, big.r * 0.5 + mid.b * 0.5));
+	tint = mix(tint, vec3(0.26, 0.215, 0.22), 0.7 * smoothstep(0.38, 0.62, mid.g * 0.5 + small.g * 0.2));
+	tint *= mix(0.6, 1.0, smoothstep(8.0, 60.0, dist)); // вблизи её закрывает трава и между стеблями темно
+	tint = mix(tint, mix(vec3(0.21, 0.24, 0.25), vec3(1.15, 1.2, 1.2), mud), clamp(mud + litter, 0.0, 1.0));
+	tint = mix(tint, vec3(0.98, 0.94, 0.78), verge);
 	s.color = c.rgb * tint * mix(0.62, 1.30, mid.b * 0.5 + big.g * 0.5) * mix(0.8, 1.15, small.g);
 	s.normal = land_normal(p);
 	// Кочки: бугры около метра, между ними темно
@@ -145,13 +147,15 @@ Soil soil(vec2 p, float dist, float verge) {
 	s.color *= mix(1.0, 0.58, smoothstep(0.15, 0.5, near) * open);
 	vec2 bump = (b.rg * 2.0 - 1.0) * (1.0 - 0.6 * away) * (1.0 - 0.6 * moss) * mix(1.0, 0.16, max(verge, 1.0 - smoothstep(6.8, 9.5, road))); // под низким солнцем малейший наклон накатанного виден
 	s.rough = mix(0.88, 1.0, b.b); // матово везде: под низким солнцем мокрая грязь слепит
+	s.color *= mix(vec3(1.0), vec3(0.55, 0.46, 0.48), (1.0 - verge) * (1.0 - smoothstep(6.2, 8.5, road + (ragged - 0.5) * 2.0))); // трава у обочины редкая: видна сырая земля, а не яркий мох
 	s.color *= 1.0 - 0.35 * wetness * clamp(mud + 0.3 * verge, 0.0, 1.0);
 
 	// Лужи: кювет и низины грязи. Те же числа — в pools.gd
 	float level = mid.r * 0.55 + big.g * 0.45 + 0.10 * small.b;
 	float ditch = road + (ragged - 0.5) * 3.0;
-	s.pool = wetness * smoothstep(0.66, 0.78, level) * smoothstep(6.2, 7.6, ditch) * (1.0 - smoothstep(8.5, 10.5, ditch)) * smoothstep(0.985, 0.995, s.normal.y);
-	s.pool = smoothstep(0.25, 0.4, s.pool);
+	float low = wetness * smoothstep(0.66, 0.78, level) * smoothstep(6.2, 7.6, ditch) * (1.0 - smoothstep(8.5, 10.5, ditch));
+	s.color *= 1.0 - 0.45 * smoothstep(0.0, 0.25, low); // вокруг воды сырая земля, а не яркий мох
+	s.pool = smoothstep(0.25, 0.4, low * smoothstep(0.985, 0.995, s.normal.y));
 	bump *= 1.0 - s.pool;
 	s.normal = normalize(s.normal + vec3(bump.x, 0.0, -bump.y));
 	s.normal = normalize(mix(s.normal, vec3(0, 1, 0), smoothstep(0.0, 0.3, s.pool)));

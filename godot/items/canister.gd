@@ -41,6 +41,26 @@ func _refresh() -> void:
 	display_name = "канистру с %s (%s л)" % [WITH[net_fluid], amount] if net_fluid != Fluid.NONE else "пустую канистру"
 
 
+static func packed(fluid: Fluid, amount: float) -> PackedByteArray:
+	var out := PackedByteArray([fluid, 0, 0, 0, 0])
+	out.encode_float(1, amount)
+	return out
+
+
+func pack() -> PackedByteArray:
+	return packed(net_fluid, net_amount)
+
+
+func unpack(state: PackedByteArray) -> void:
+	net_fluid = state[0] as Fluid
+	net_amount = state.decode_float(1)
+
+
+## Сколько налито, снаружи не видно.
+func look_key(state: PackedByteArray) -> Variant:
+	return state[0]
+
+
 func fill(fluid: Fluid) -> void:
 	net_fluid = fluid
 	net_amount = CAPACITY

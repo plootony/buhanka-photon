@@ -5,7 +5,7 @@ extends Node
 ## При every = 2 картинку ищут по матрице того кадра, когда она снята. Слой HIDDEN зеркало не рисует: дорога, вода, трава и мелочь.
 
 const HIDDEN := 2 ## Бит слоя «не отражается» (слой 2)
-const DETAIL := 8 ## Бит слоя «не для зеркала дороги» (слой 4): модели деревьев; far.gdshader вместо них даёт там картинки и вблизи
+const DETAIL := 8 ## Бит слоя «не для зеркал» (слой 4): модели деревьев; far.gdshader вместо них даёт там картинки и вблизи
 
 var plane := Plane(Vector3.UP, 0.0)
 var strength := 1.0 ## 0 — выключено и не рисуется
@@ -32,7 +32,7 @@ func _init(picture_scale: float, far: float, materials: Array[ShaderMaterial], b
 	_view.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA # не MSAA: на краях деталей он даёт значения в тысячи, размытие множит их решёткой
 	_view.mesh_lod_threshold = 5.0
 	_view.add_child(_camera)
-	_camera.cull_mask = 0xFFFFF & ~HIDDEN & (0xFFFFF if blurred else ~DETAIL) # озеру нужны и модели: деревья на берегу видны чётко
+	_camera.cull_mask = 0xFFFFF & ~HIDDEN & ~DETAIL
 	_camera.far = far
 	_camera.near = 0.3
 	_camera.environment = _env
@@ -54,8 +54,9 @@ func _init(picture_scale: float, far: float, materials: Array[ShaderMaterial], b
 		_blur.append(v)
 		inner = v
 	add_child(inner)
-	for v: SubViewport in [_view] + _blur: # до первого включения не рисовать и пустые
-		v.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_view.render_target_update_mode = SubViewport.UPDATE_DISABLED # до первого включения не рисовать и пустую
+	for v in _blur: # а размытие один раз: шейдер соберётся при загрузке, не у озера
+		v.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _ready() -> void:

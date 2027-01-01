@@ -49,7 +49,7 @@ def fbm(n, cells, seed, octaves=5, gain=0.5, stretch=1):
     return (np.argsort(np.argsort(out.ravel())) / (n * n - 1)).reshape(n, n)  # поровну всех значений: порог в шейдере = доля площади
 
 
-for name, n in (("asphalt_02", 2048), ("worn_asphalt", 1024), ("dry_decay_leaves", 1024), ("mud_forest", 1024), ("stony_dirt_path", 1024), ("forest_leaves_02", 1024)):
+for name, n in (("asphalt_02", 2048), ("worn_asphalt", 1024), ("mud_forest", 1024), ("stony_dirt_path", 1024), ("forest_leaves_02", 1024)):
     c, nor, r, h = (load(f"{RAW}/{name}_{k}.jpg", n) for k in "cnrh")
     lo, hi = np.percentile(h[..., 0], [1, 99])
     save(name + "_c", np.dstack([c, (h[..., 0] - lo) / (hi - lo)]))

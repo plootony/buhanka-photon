@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://gxvych75tp7b"
+path="res://.godot/imported/pick.glsl-ac55b336cb870f0ba9aba169e286f40b.res"
+
+[deps]
+
+source_file="res://trees/pick.glsl"
+dest_files=["res://.godot/imported/pick.glsl-ac55b336cb870f0ba9aba169e286f40b.res"]
+
+[params]
+

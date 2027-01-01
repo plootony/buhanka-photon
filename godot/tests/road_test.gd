@@ -20,6 +20,7 @@ func _run() -> void:
 	check("Машина и игрок появились", bus != null and me != null)
 	if bus and me:
 		_maps()
+		_ground()
 		_start()
 		await _sky()
 		await _panel()
@@ -48,6 +49,28 @@ func _side(p: Vector3) -> float:
 
 
 # ---------------------------------------------------------------- Проверки
+
+## Твёрдая земля есть везде, куда можно дойти, и там же, где нарисована.
+func _ground() -> void:
+	var r := Land.rect()
+	var q := PhysicsRayQueryParameters3D.new()
+	q.collision_mask = Net.LAYER_WORLD
+	var holes: Array[Vector2] = []
+	var count := 0
+	for z in range(int(r.position.y) + 1, int(r.end.y), 7):
+		for x in range(int(r.position.x) + 1, int(r.end.x), 7):
+			var h := Land.height(x, z)
+			var road := Land.road_at(Land.road_s(Vector3(x, h, z))).origin
+			if Vector2(road.x - x, road.z - z).length() > 205.0: # стены в 200 м от дороги, ступеньками
+				continue
+			q.from = Vector3(x, h + 0.9, z)
+			q.to = Vector3(x, h - 0.3, z)
+			count += 1
+			if get_world_3d().direct_space_state.intersect_ray(q).is_empty():
+				holes.append(Vector2(x, z))
+	check("Под ногами везде твёрдо", count > 10000 and holes.is_empty(), "точек %d, дыр %d %s" % [count, holes.size(), holes.slice(0, 5)])
+
+
 
 func _maps() -> void:
 	var there := Maps.ALL.all(func(m: Dictionary) -> bool: return ResourceLoader.exists(m.scene))

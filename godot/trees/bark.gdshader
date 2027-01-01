@@ -11,6 +11,7 @@ varying flat float layer;
 varying float ao;
 varying float radius;
 varying float high;
+varying float thin; // ветка тоньше точки экрана просвечивает, иначе вдали крона вся в чёрных прутьях
 
 void vertex() {
 	vec3 root = MODEL_MATRIX[3].xyz;
@@ -20,6 +21,7 @@ void vertex() {
 	ao = COLOR.b;
 	radius = UV2.y;
 	high = VERTEX.y - root.y;
+	thin = 1.0;
 	tone = vec3(mix(0.85, 1.12, fract(INSTANCE_CUSTOM.g * 7.3)));
 	if (bake > 0) { tone = vec3(1.0); shown = 1.0; }
 	if (shown <= 0.0 || shown >= 2.0) VERTEX = root;
@@ -27,13 +29,14 @@ void vertex() {
 		// Ветка тоньше точки экрана рассыпается и мерцает: рисуем её не уже точки
 		float need = 0.7 * pixel * distance(VERTEX, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
 		VERTEX += NORMAL * max(need - radius, 0.0);
+		thin = mix(0.35, 1.0, min(radius / need, 1.0));
 		VERTEX += blow(VERTEX, root, COLOR.g, COLOR.r, INSTANCE_CUSTOM.g, TIME);
 	}
 }
 
 void fragment() {
 	float d = dots(FRAGCOORD.xy, GRAIN);
-	if (!IN_SHADOW_PASS && bake == 0 && hidden(d)) discard;
+	if (!IN_SHADOW_PASS && bake == 0 && (hidden(d) || fract(d + 0.37) > thin)) discard;
 	vec4 c = texture(color_map, vec3(UV, layer));
 	vec4 b = texture(bump_map, vec3(UV, layer));
 	vec3 n = bumped(NORMAL, b.rg, 1.1, VERTEX, UV);
@@ -53,4 +56,5 @@ void fragment() {
 	AO_LIGHT_AFFECT = 0.4;
 	if (bake == 1) { ALBEDO = vec3(0.0); EMISSION = col; }
 	if (bake == 2) { ALBEDO = vec3(0.0); EMISSION = vec3(n.xy * 0.5 + 0.5, ao); }
+	if (bake == 3) { ALBEDO = vec3(0.0); EMISSION = vec3(0.0); }
 }

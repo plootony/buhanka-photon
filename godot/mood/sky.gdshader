@@ -29,8 +29,24 @@ uniform vec3 ridge_warm;
 uniform vec3 ground;
 
 float tone(float az, float el) {
-	vec2 uv = vec2(az / TAU + drift, 1.0 - min(5.5 + el * 1.45, 88.0) / 90.0);
+	// Картинка доходит до зенита вместе с небом: оборвись она раньше, последняя строка сошлась бы над головой конусом
+	vec2 uv = vec2(az / TAU + drift, 1.0 - (5.5 + el * (1.45 - 0.00568 * el)) / 90.0);
 	return textureLod(clouds, uv, 0.0).r;
+}
+
+// Второй слой, выше и мельче. По кругу он уложен дважды и в зените сошёлся бы в точку, поэтому над головой лежит плоско
+float tone_high(float az, float el) {
+	float top = smoothstep(42.0, 58.0, el);
+	float t = 0.0;
+	if (top < 1.0) {
+		t = textureLod(clouds, vec2(1.31 - az / TAU * 2.0 - drift * 1.7, 1.0 - (6.0 + el * (2.1 - 0.01296 * el)) / 90.0), 0.0).r;
+	}
+	if (top > 0.0) {
+		float a = az + drift * 0.85 * TAU;
+		vec2 q = (90.0 - el) * 0.75 * vec2(sin(a), cos(a));
+		t = mix(t, textureLod(clouds, vec2(0.31 + q.x * 1.3 / 360.0, 1.0 - (40.0 + q.y) / 90.0), 0.0).r, top);
+	}
+	return t;
 }
 
 // Ясное небо: синева, белеющая книзу, ореол и диск солнца, редкие белые облака
@@ -62,10 +78,8 @@ void sky() {
 	float t = tone(az, up);
 	// Чуть сдвинутая вторая выборка даёт толщину: светлее там, где к солнцу тоньше
 	float t2 = tone(az + (sun_az > az ? 0.02 : -0.02), max(up - 1.2, 0.0));
-	// Второй слой, выше и мельче: просветы не остаются гладкими
-	vec2 uv2 = vec2(1.0 - az / TAU * 2.0 - drift * 1.7 + 0.31, 1.0 - min(6.0 + up * 2.1, 86.0) / 90.0);
-	float high = textureLod(clouds, uv2, 0.0).r;
-	t -= (1.0 - clamp(high, 0.0, 1.0)) * 0.55 * smoothstep(0.25, 0.8, t);
+	// Просветы не остаются гладкими
+	t -= (1.0 - clamp(tone_high(az, up), 0.0, 1.0)) * 0.55 * smoothstep(0.25, 0.8, t);
 	float body = clamp(t, 0.0, 1.1);
 	vec3 col = mix(cloud_dark, cloud_light, body * body * (3.0 - 2.0 * min(body, 1.0)));
 	col += rift * smoothstep(0.55, 0.95, body) * smoothstep(8.0, 30.0, up);
